@@ -1,4 +1,5 @@
 import colorsys
+import traceback
 
 _HUE_MIN  = 0.06   # avoid red at both wheel ends — conflicts with error overlays
 _HUE_MAX  = 0.94
@@ -80,6 +81,5 @@ def log_error(key: str, e: Exception) -> None:
     """Print [UVO] <key> error: <e> and traceback only once to avoid console spam."""
     if key not in _errors_printed:
         print(f"[UVO] {key} error: {e}")
-        import traceback
         traceback.print_exc()
         _errors_printed.add(key)

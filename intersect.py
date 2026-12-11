@@ -1,6 +1,8 @@
 import time
 import math
+import struct
 from collections import Counter as _Counter
+import mathutils
 
 from . import utils
 
@@ -194,8 +196,6 @@ def extract_islands(bm_copy, uv_layer, alpha_val, obj_seed, utils_mod,
     utils_mod.log("timing_extract", f"fan: {t_fan*1000:.1f}ms, key: {t_key*1000:.1f}ms, bound: {t_bound*1000:.1f}ms")
     return islands
 
-
-import mathutils
 
 def _emit_triangle(l0, l1, l2, uv_layer, matrix_world, has_matrix, is_hidden, tris, world_tris, vert_indices, hide_flags, jacobians, identity_j, eval_verts=None):
     uv0 = l0[uv_layer].uv
@@ -408,8 +408,6 @@ def _island_uv_key(faces, uv_layer):
             uvs.add((u, v))
     return frozenset(uvs)
 
-import struct
-from . import utils
 
 def _island_geo_key(faces):
     co = set()

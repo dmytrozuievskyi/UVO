@@ -4,7 +4,6 @@ import gpu
 import math
 import struct
 import time
-import traceback
 import numpy
 from gpu_extras.batch import batch_for_shader
 from bpy.app.handlers import persistent

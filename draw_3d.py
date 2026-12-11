@@ -1,7 +1,10 @@
+import time
 import bpy
 import bmesh
 import gpu
+from bpy.app.handlers import persistent
 from gpu_extras.batch import batch_for_shader
+from mathutils import Color
 from . import utils
 
 # Module-level state
@@ -9,12 +12,6 @@ _viewport_states = {}   # {space_ptr: ViewportState}
 _draw_handler_3d = None  # single SpaceView3D draw handler (always registered)
 _seam_cache = {}        # {obj_name: {coords_unsel, coords_sel, coords_act, batch_unsel, batch_sel, batch_act}}
 
-
-
-from bpy.app.handlers import persistent
-import time
-import traceback
-from mathutils import Color
 
 @persistent
 def _depsgraph_update_handler_3d(scene, depsgraph):
