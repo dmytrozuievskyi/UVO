@@ -58,7 +58,6 @@ def build_geometry_batch(obj_cache, props):
         colors = []
 
 
-
         for cache in obj_cache.values():
             islands = cache.get('islands')
             if not islands:

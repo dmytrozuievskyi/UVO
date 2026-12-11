@@ -41,7 +41,6 @@ _last = {}
 _errors_printed = set()
 
 
-
 _cached_debug = None
 
 def _debug_enabled() -> bool:

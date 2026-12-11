@@ -292,7 +292,6 @@ def _build_obj_data(obj, uv_id_mode, uv_id_alpha,
             bm_copy.free()
 
 
-
 def _serialize_islands_for_worker(tiled):
     """Pack cached island data for the worker, bundling previous classify cache state."""
     pkg = sys.modules.get(__package__)
@@ -740,7 +739,6 @@ def _build_offscreen_tris(all_islands_flat, global_inter, global_inter_pairs,
     seen_norm_keys = set()
     inter_tris_raw = []
     n_unique       = 0
-
 
 
     if tiled:

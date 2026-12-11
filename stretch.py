@@ -195,7 +195,6 @@ _heatmap_batch = None
 _stretch_3d_cache = {}
 
 
-
 def rebuild(props, obj_cache, context):
     """Rebuild the geometry batches from current island data."""
     from . import stretch_checker
@@ -385,7 +384,6 @@ def draw_3d(props_3d, context):
     
     if not _stretch_3d_cache:
         return
-        
 
 
     mode = props_3d.stretch_3d_mode

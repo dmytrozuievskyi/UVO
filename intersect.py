@@ -699,7 +699,6 @@ def _get_overlapping_pairs_cross(islands_a, islands_b):
     return inter_a, inter_b, stack_a, stack_b, pairs
 
 
-
 def _get_overlapping_pairs_cached(islands, stacked_idx, stacked_pairs,
                                    changed_keys, prev_pair_cache):
     """Spatial grid cull -> overlap test with per-pair result caching."""

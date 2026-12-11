@@ -41,8 +41,6 @@ def _wlog(msg):
     print(f"[{ts}] {msg}")
 
 
-
-
 def _read_job(stream):
     header = stream.read(4)
     if len(header) < 4:
@@ -59,8 +57,6 @@ def _write_result(stream, result):
     stream.write(struct.pack('>I', len(data)))
     stream.write(data)
     stream.flush()
-
-
 
 
 def _deserialize_island(d):
@@ -88,8 +84,6 @@ def _deserialize_island(d):
     if 'aabb' in d:
         isle.aabb = d['aabb']
     return isle
-
-
 
 
 _worker_mesh_cache = {}  # {name: {'hash': int, 'islands': list, 'det_islands': list}}
@@ -430,9 +424,6 @@ def _process_job(job):
     return {'id': job.get('id'), 'type': 'error', 'msg': f'unknown: {job_type!r}'}
 
 
-
-
-
 def _stretch_compute_island(isle, tex_w, tex_h, target_texel):
     """Compute stretch data for a single island. Returns (coords, warped_uvs, heat_colors_checker, heat_colors_heatmap)."""
     scale, scale_u, scale_v = stretch.compute_scale_factors(isle, tex_w, tex_h, target_texel)
@@ -468,9 +459,6 @@ def _stretch_compute_island(isle, tex_w, tex_h, target_texel):
             heatmap_list.append(heatmap_colors.get(key, gray))
 
     return coords, warped_uvs, checker_list, heatmap_list
-
-
-
 
 
 def main_loop(argv):

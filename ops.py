@@ -188,7 +188,6 @@ class UV_OT_sample_stretch_texel(bpy.types.Operator):
         return max_density
 
 
-
 def _find_uv_islands(faces, uv_layer):
     """Group faces into UV islands using flood-fill over shared UV vertices."""
     face_set   = set(faces)

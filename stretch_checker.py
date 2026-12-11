@@ -30,7 +30,6 @@ def get_divisions(zoom_level):
     return _ZOOM_DIVISIONS[max(0, min(zoom_level - 1, 4))]
 
 
-
 _VERT_SRC = """
 void main() {
     uvCoord = warpedUV;
