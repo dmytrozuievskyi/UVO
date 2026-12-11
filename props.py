@@ -247,7 +247,7 @@ def update_stretch_texel_unit(self, context):
     finally:
         _is_updating_texel = False
 
-class UVO_ObjectProperties(bpy.types.PropertyGroup):
+class UVO_PG_object_properties(bpy.types.PropertyGroup):
     TEXTURE_RES_ITEMS = [
         ('256',  "256",  ""),
         ('512',  "512",  ""),
@@ -301,7 +301,7 @@ class UVO_ObjectProperties(bpy.types.PropertyGroup):
     )
 
 
-class UVIDProperties(bpy.types.PropertyGroup):
+class UVO_PG_id_properties(bpy.types.PropertyGroup):
 
     is_muted: bpy.props.BoolProperty(
         default=False,
@@ -426,7 +426,7 @@ def update_is_muted_3d(self, context):
     draw_3d.sync_native_seams_all(context)
     draw_3d.tag_3d_redraw()
 
-class UV3DSeamProperties(bpy.types.PropertyGroup):
+class UVO_PG_3d_seam_properties(bpy.types.PropertyGroup):
     """Scene-level settings shared across all viewports."""
     
     is_muted: bpy.props.BoolProperty(
@@ -466,20 +466,19 @@ class UV3DSeamProperties(bpy.types.PropertyGroup):
     )
 
 
-
 def register():
     try:
-        bpy.utils.unregister_class(UVIDProperties)
-        bpy.utils.unregister_class(UVO_ObjectProperties)
-        bpy.utils.unregister_class(UV3DSeamProperties)
+        bpy.utils.unregister_class(UVO_PG_id_properties)
+        bpy.utils.unregister_class(UVO_PG_object_properties)
+        bpy.utils.unregister_class(UVO_PG_3d_seam_properties)
     except RuntimeError:
         pass
-    bpy.utils.register_class(UVIDProperties)
-    bpy.utils.register_class(UVO_ObjectProperties)
-    bpy.utils.register_class(UV3DSeamProperties)
-    bpy.types.Scene.uv_id_props = bpy.props.PointerProperty(type=UVIDProperties)
-    bpy.types.Object.uv_id_props = bpy.props.PointerProperty(type=UVO_ObjectProperties)
-    bpy.types.Scene.uv_3d_seam_props = bpy.props.PointerProperty(type=UV3DSeamProperties)
+    bpy.utils.register_class(UVO_PG_id_properties)
+    bpy.utils.register_class(UVO_PG_object_properties)
+    bpy.utils.register_class(UVO_PG_3d_seam_properties)
+    bpy.types.Scene.uv_id_props = bpy.props.PointerProperty(type=UVO_PG_id_properties)
+    bpy.types.Object.uv_id_props = bpy.props.PointerProperty(type=UVO_PG_object_properties)
+    bpy.types.Scene.uv_3d_seam_props = bpy.props.PointerProperty(type=UVO_PG_3d_seam_properties)
 
 
 def unregister():
@@ -505,8 +504,8 @@ def unregister():
     except AttributeError:
         pass
     try:
-        bpy.utils.unregister_class(UVIDProperties)
-        bpy.utils.unregister_class(UVO_ObjectProperties)
-        bpy.utils.unregister_class(UV3DSeamProperties)
+        bpy.utils.unregister_class(UVO_PG_id_properties)
+        bpy.utils.unregister_class(UVO_PG_object_properties)
+        bpy.utils.unregister_class(UVO_PG_3d_seam_properties)
     except RuntimeError:
         pass

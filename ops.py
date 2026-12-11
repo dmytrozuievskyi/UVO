@@ -4,7 +4,7 @@ import bmesh
 from collections import defaultdict
 
 
-class UV_OT_ToggleOverlay(bpy.types.Operator):
+class UV_OT_toggle_overlay(bpy.types.Operator):
     """Toggle mute on all UV overlays"""
     bl_idname = "uv.toggle_overlay"
     bl_label  = "UV Overlays"
@@ -15,7 +15,7 @@ class UV_OT_ToggleOverlay(bpy.types.Operator):
         return {'FINISHED'}
 
 
-class UV_OT_RefreshOverlay(bpy.types.Operator):
+class UV_OT_refresh_id_overlay(bpy.types.Operator):
     """Force recalculate overlay"""
     bl_idname = "uv.refresh_id_overlay"
     bl_label  = "Refresh UV ID Overlay"
@@ -26,7 +26,7 @@ class UV_OT_RefreshOverlay(bpy.types.Operator):
         return {'FINISHED'}
 
 
-class UV_OT_SampleStretchTexel(bpy.types.Operator):
+class UV_OT_sample_stretch_texel(bpy.types.Operator):
     """Sample texel density from the selected UV island and fill the target field"""
     bl_idname = "uv.sample_stretch_texel"
     bl_label  = "Sample Texel Density"
@@ -354,9 +354,9 @@ def draw_select_similar_uv_seams(self, context):
 
 
 def register():
-    bpy.utils.register_class(UV_OT_ToggleOverlay)
-    bpy.utils.register_class(UV_OT_RefreshOverlay)
-    bpy.utils.register_class(UV_OT_SampleStretchTexel)
+    bpy.utils.register_class(UV_OT_toggle_overlay)
+    bpy.utils.register_class(UV_OT_refresh_id_overlay)
+    bpy.utils.register_class(UV_OT_sample_stretch_texel)
     bpy.utils.register_class(VIEW3D_OT_toggle_uv_seams_overlay)
     bpy.utils.register_class(VIEW3D_OT_toggle_uv_stretch_overlay)
     bpy.utils.register_class(VIEW3D_OT_toggle_uvo_3d_mute)
@@ -370,6 +370,6 @@ def unregister():
     bpy.utils.unregister_class(VIEW3D_OT_toggle_uvo_3d_mute)
     bpy.utils.unregister_class(VIEW3D_OT_toggle_uv_seams_overlay)
     bpy.utils.unregister_class(VIEW3D_OT_toggle_uv_stretch_overlay)
-    bpy.utils.unregister_class(UV_OT_SampleStretchTexel)
-    bpy.utils.unregister_class(UV_OT_RefreshOverlay)
-    bpy.utils.unregister_class(UV_OT_ToggleOverlay)
+    bpy.utils.unregister_class(UV_OT_sample_stretch_texel)
+    bpy.utils.unregister_class(UV_OT_refresh_id_overlay)
+    bpy.utils.unregister_class(UV_OT_toggle_overlay)
