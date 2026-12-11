@@ -79,3 +79,9 @@ def draw(stretch_3d_cache, opacity, context):
 
     except Exception as e:
         utils.log_error("stretch_3d_heatmap", e)
+
+
+def clear():
+    """Release the cached 3D heatmap shader on unregister."""
+    global _shader
+    _shader = None

@@ -154,3 +154,9 @@ def draw(stretch_3d_cache, opacity, context, use_tint=False):
 
     except Exception as e:
         utils.log_error("stretch_3d_checker", e)
+
+
+def clear():
+    """Release the cached 3D checker shader on unregister."""
+    global _shader
+    _shader = None

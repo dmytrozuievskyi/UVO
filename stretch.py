@@ -376,10 +376,14 @@ def clear():
     """Release GPU resources. Called on unregister."""
     from . import stretch_checker
     from . import stretch_heatmap
+    from . import stretch_3d_checker
+    from . import stretch_3d_heatmap
 
     clear_2d()
     stretch_checker.clear()
     stretch_heatmap.clear()
+    stretch_3d_checker.clear()
+    stretch_3d_heatmap.clear()
     clear_3d()
 
 

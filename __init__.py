@@ -253,6 +253,8 @@ if "bpy" in locals():
     importlib.reload(padding)
     importlib.reload(stretch_checker)
     importlib.reload(stretch_heatmap)
+    importlib.reload(stretch_3d_checker)
+    importlib.reload(stretch_3d_heatmap)
     importlib.reload(stretch)
     importlib.reload(props)
     importlib.reload(ops)
@@ -266,6 +268,8 @@ else:
     from . import padding
     from . import stretch_checker
     from . import stretch_heatmap
+    from . import stretch_3d_checker
+    from . import stretch_3d_heatmap
     from . import stretch
     from . import props
     from . import ops
