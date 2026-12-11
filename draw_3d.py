@@ -600,7 +600,7 @@ def tag_3d_redraw():
             for area in window.screen.areas:
                 if area.type == 'VIEW_3D':
                     for space in area.spaces:
-                        if space.type == 'VIEW_3D' and is_active_in_space(space):
+                        if space.type == 'VIEW_3D' and (is_active_in_space(space) or is_stretch_active_in_space(space)):
                             area.tag_redraw()
                             break
     except Exception:

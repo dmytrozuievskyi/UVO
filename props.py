@@ -397,6 +397,13 @@ def update_is_muted_3d(self, context):
     draw_3d.sync_native_seams_all(context)
     draw_3d.tag_3d_redraw()
 
+
+def update_stretch_3d_display(self, context):
+    """Redraw all active 3D viewports when 3D stretch mode or opacity changes."""
+    from . import draw_3d
+    draw_3d.tag_3d_redraw()
+
+
 class UVO_PG_3d_seam_properties(bpy.types.PropertyGroup):
     """Scene-level settings shared across all viewports."""
     
@@ -425,7 +432,7 @@ class UVO_PG_3d_seam_properties(bpy.types.PropertyGroup):
             ('BOTH',    "Both",    "Heatmap tinted checker"),
         ],
         default='BOTH',
-        update=lambda self, context: context.area.tag_redraw() if context.area else None,
+        update=update_stretch_3d_display,
     )
 
     stretch_3d_opacity: bpy.props.FloatProperty(
@@ -433,7 +440,7 @@ class UVO_PG_3d_seam_properties(bpy.types.PropertyGroup):
         min=0.0, max=1.0,
         name="Opacity",
         description="Opacity of 3D stretch overlay",
-        update=lambda self, context: context.area.tag_redraw() if context.area else None,
+        update=update_stretch_3d_display,
     )
 
 
