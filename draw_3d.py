@@ -341,19 +341,19 @@ def draw_callback_3d():
     # Periodic stale viewport cleanup (cheap, small dict)
     _cleanup_stale_viewports()
     
-    try:
-        if stretch_active:
+    if stretch_active:
+        try:
             gpu.state.depth_test_set('LESS_EQUAL')
             gpu.state.depth_mask_set(False)
             gpu.state.blend_set('ALPHA')
             gpu.state.face_culling_set('NONE')
             from . import stretch
             stretch.draw_3d(props_3d, context)
+        except Exception as e:
+            utils.log_error("draw_3d stretch", e)
+        finally:
             gpu.state.depth_mask_set(True)
-            
-    except Exception as e:
-        utils.log_error("draw_3d stretch", e)
-        gpu.state.depth_mask_set(True)
+            gpu.state.blend_set('NONE')
 
     if not seam_active:
         return
@@ -361,38 +361,43 @@ def draw_callback_3d():
     # Get preferences
     prefs = context.preferences.addons[__package__].preferences
     color = (*prefs.seams_3d_color, prefs.seams_3d_opacity)
-    
+
     theme = context.preferences.themes[0]
     edge_width = getattr(theme.view_3d, 'edge_width', 1)
-    thickness = (edge_width * 2) + 1
-        
+    pixel_size = utils.get_pixel_size(context)
     style = prefs.seams_3d_style
-    
+
     # Get the appropriate shader
     shader = _get_shader()
     if shader is None:
         return
-    
+
     try:
         # Depth Testing & X-Ray
         if space.shading.show_xray:
             gpu.state.depth_test_set('NONE')
         else:
             gpu.state.depth_test_set('LESS_EQUAL')
-        
+
+        gpu.state.depth_mask_set(False)
+        gpu.state.face_culling_set('NONE')
         gpu.state.blend_set('ALPHA')
         shader.bind()
         shader.uniform_float("ModelViewMatrix", gpu.matrix.get_model_view_matrix())
         shader.uniform_float("ProjectionMatrix", gpu.matrix.get_projection_matrix())
-        
+        shader.uniform_float("viewport_size", (
+            max(1.0, float(context.region.width)),
+            max(1.0, float(context.region.height)),
+        ))
+
         color_unsel = color
-        
+
         # For selected, shift hue by 60 degrees
         c_sel = Color((color_unsel[0], color_unsel[1], color_unsel[2]))
         h, s, v = c_sel.hsv
         c_sel.hsv = ((h + (60.0 / 360.0)) % 1.0, s, v)
         color_sel = (c_sel.r, c_sel.g, c_sel.b, color_unsel[3])
-        
+
         # For active, keep the desaturated almost-white look
         color_act = (
             color_unsel[0] * 0.1 + 0.9,
@@ -400,97 +405,160 @@ def draw_callback_3d():
             color_unsel[2] * 0.1 + 0.9,
             color_unsel[3]
         )
-        
-        theme = context.preferences.themes[0]
-        edge_width = getattr(theme.view_3d, 'edge_width', 1)
-        
-        def draw_batch(cache_key, batch_key, draw_color, depth_mult, line_width):
-            gpu.state.line_width_set(float(line_width))
-            shader.uniform_float("color", draw_color)
+
+        def draw_batch(cache_key, batch_key, outer_col, inner_col, outer_w, inner_w, depth_mult=1.0):
+            shader.uniform_float("outer_color", outer_col)
+            shader.uniform_float("inner_color", inner_col)
+            shader.uniform_float("outer_width", float(outer_w))
+            shader.uniform_float("inner_width", float(inner_w))
             shader.uniform_float("depth_bias_multiplier", depth_mult)
-            
+
             for name, cache in _seam_cache.items():
                 coords = cache.get(cache_key)
                 if not coords:
                     continue
-                
+
                 batch = cache.get(batch_key)
                 if batch is None:
-                    flat_coords = []
-                    for co1, co2 in coords:
-                        flat_coords.append(co1)
-                        flat_coords.append(co2)
-                    if flat_coords:
-                        batch = batch_for_shader(shader, 'LINES', {"pos": flat_coords})
+                    pos_a = []
+                    pos_b = []
+                    corners = []
+                    indices = []
+                    for idx, (co1, co2) in enumerate(coords):
+                        base = idx * 4
+                        pos_a.extend((co1, co1, co1, co1))
+                        pos_b.extend((co2, co2, co2, co2))
+                        corners.extend(((0.0, -1.0), (0.0, 1.0), (1.0, 1.0), (1.0, -1.0)))
+                        indices.append((base, base + 1, base + 2))
+                        indices.append((base, base + 2, base + 3))
+                    if pos_a:
+                        batch = batch_for_shader(
+                            shader, 'TRIS',
+                            {"pos_a": pos_a, "pos_b": pos_b, "corner": corners},
+                            indices=indices,
+                        )
                     else:
-                        batch = False # Use False to cache empty state
+                        batch = False  # Use False to cache empty state
                     cache[batch_key] = batch
-                
+
                 if batch:
                     batch.draw(shader)
-                    
+
+        outer_width = float((edge_width * 2) + 1) * pixel_size
+        inner_width = float(edge_width) * pixel_size
+
         if style == 'OUTLINE':
-            thickness_outer = float(edge_width + 5)
-            thickness_inner = float(edge_width)
-            
-            # Draw thick background
-            draw_batch('seam_3d_coords_unsel', 'seam_3d_batch_unsel', color_unsel, 1.0, thickness_outer)
-            draw_batch('seam_3d_coords_sel', 'seam_3d_batch_sel', color_unsel, 1.0, thickness_outer)
-            draw_batch('seam_3d_coords_act', 'seam_3d_batch_act', color_unsel, 1.0, thickness_outer)
-            
-            # Draw thin inner line
             wire_color = (*theme.view_3d.wire_edit[:3], color_unsel[3])
             sel_color = (*theme.view_3d.edge_mode_select[:3], color_sel[3])
             act_color = (*theme.view_3d.editmesh_active[:3], color_act[3])
-            
-            draw_batch('seam_3d_coords_unsel', 'seam_3d_batch_unsel', wire_color, 1.02, thickness_inner)
-            draw_batch('seam_3d_coords_sel', 'seam_3d_batch_sel', sel_color, 1.02, thickness_inner)
-            draw_batch('seam_3d_coords_act', 'seam_3d_batch_act', act_color, 1.02, thickness_inner)
-            
+
+            draw_batch('seam_3d_coords_unsel', 'seam_3d_batch_unsel', color_unsel, wire_color, outer_width, inner_width)
+            draw_batch('seam_3d_coords_sel', 'seam_3d_batch_sel', color_unsel, sel_color, outer_width, inner_width)
+            draw_batch('seam_3d_coords_act', 'seam_3d_batch_act', color_unsel, act_color, outer_width, inner_width)
         else:
-            thickness = float((edge_width * 2) + 1)
-            draw_batch('seam_3d_coords_unsel', 'seam_3d_batch_unsel', color_unsel, 1.0, thickness)
-            draw_batch('seam_3d_coords_sel', 'seam_3d_batch_sel', color_sel, 1.0, thickness)
-            draw_batch('seam_3d_coords_act', 'seam_3d_batch_act', color_act, 1.0, thickness)
-    
+            no_inner = (0.0, 0.0, 0.0, 0.0)
+            draw_batch('seam_3d_coords_unsel', 'seam_3d_batch_unsel', color_unsel, no_inner, outer_width, 0.0)
+            draw_batch('seam_3d_coords_sel', 'seam_3d_batch_sel', color_sel, no_inner, outer_width, 0.0)
+            draw_batch('seam_3d_coords_act', 'seam_3d_batch_act', color_act, no_inner, outer_width, 0.0)
+
     except Exception as e:
         utils.log_error("draw_3d seams", e)
     finally:
+        gpu.state.depth_mask_set(True)
         gpu.state.blend_set('NONE')
         gpu.state.depth_test_set('LESS_EQUAL')
-        gpu.state.line_width_set(1.0)
 
 _shader_solid = None
 
 def _create_biased_solid_shader():
     info = gpu.types.GPUShaderCreateInfo()
-    info.vertex_in(0, 'VEC3', "pos")
+    iface = gpu.types.GPUStageInterfaceInfo("seam_3d_iface")
+    iface.smooth('FLOAT', "v_side_px")
+
+    info.vertex_in(0, 'VEC3', "pos_a")
+    info.vertex_in(1, 'VEC3', "pos_b")
+    info.vertex_in(2, 'VEC2', "corner")
+    info.vertex_out(iface)
     info.fragment_out(0, 'VEC4', "fragColor")
     info.push_constant('MAT4', "ModelViewMatrix")
     info.push_constant('MAT4', "ProjectionMatrix")
-    info.push_constant('VEC4', "color")
+    info.push_constant('VEC4', "outer_color")
+    info.push_constant('VEC4', "inner_color")
+    info.push_constant('VEC2', "viewport_size")
+    info.push_constant('FLOAT', "outer_width")
+    info.push_constant('FLOAT', "inner_width")
     info.push_constant('FLOAT', "depth_bias_multiplier")
     info.vertex_source("""
 void main() {
-    vec4 view_pos = ModelViewMatrix * vec4(pos, 1.0);
+    vec4 va = ModelViewMatrix * vec4(pos_a, 1.0);
+    vec4 vb = ModelViewMatrix * vec4(pos_b, 1.0);
 
-    if (abs(ProjectionMatrix[3][3]) < 0.001) {
-        // Perspective:
-        float dist = length(view_pos.xyz);
-        float bias = (dist * 0.0002 + 0.0001) * depth_bias_multiplier;
-        vec3 view_dir = view_pos.xyz / dist;
-        view_pos.xyz -= view_dir * bias;
-        gl_Position = ProjectionMatrix * view_pos;
-    } else {
-        // Orthographic
-        gl_Position = ProjectionMatrix * view_pos;
-        gl_Position.z += (0.001 * depth_bias_multiplier) * ProjectionMatrix[2][2];
+    bool is_persp = abs(ProjectionMatrix[3][3]) < 0.001;
+
+    if (is_persp) {
+        float z_near = -1e-4;
+        if (va.z > z_near && vb.z > z_near) {
+            v_side_px = 0.0;
+            gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+            return;
+        }
+        if (va.z > z_near) {
+            float t = (z_near - va.z) / (vb.z - va.z);
+            va = mix(va, vb, t);
+        } else if (vb.z > z_near) {
+            float t = (z_near - vb.z) / (va.z - vb.z);
+            vb = mix(vb, va, t);
+        }
+
+        float da = max(length(va.xyz), 1e-5);
+        va.xyz -= (va.xyz / da) * (da * 0.001 + 0.0008) * depth_bias_multiplier;
+        float db = max(length(vb.xyz), 1e-5);
+        vb.xyz -= (vb.xyz / db) * (db * 0.001 + 0.0008) * depth_bias_multiplier;
     }
+
+    vec4 ca = ProjectionMatrix * va;
+    vec4 cb = ProjectionMatrix * vb;
+
+    if (!is_persp) {
+        float z_bias = (0.002 * depth_bias_multiplier) * ProjectionMatrix[2][2];
+        ca.z += z_bias;
+        cb.z += z_bias;
+    }
+
+    vec2 ndc_a = ca.xy / ca.w;
+    vec2 ndc_b = cb.xy / cb.w;
+    vec2 half_vp = viewport_size * 0.5;
+    vec2 screen_a = ndc_a * half_vp;
+    vec2 screen_b = ndc_b * half_vp;
+    vec2 dir = screen_b - screen_a;
+    float seg_len = length(dir);
+    vec2 nrm = (seg_len > 1e-4) ? vec2(-dir.y, dir.x) / seg_len : vec2(0.0, 1.0);
+
+    float half_quad = (outer_width + 1.0) * 0.5;
+    v_side_px = corner.y * half_quad;
+
+    vec4 clip_pos = (corner.x < 0.5) ? ca : cb;
+    vec2 offset_px = nrm * v_side_px;
+    clip_pos.xy += (offset_px / half_vp) * clip_pos.w;
+    gl_Position = clip_pos;
 }
 """)
     info.fragment_source("""
 void main() {
-    fragColor = color;
+    float d = abs(v_side_px);
+    float half_outer = outer_width * 0.5;
+    float outer_alpha = 1.0 - smoothstep(half_outer - 0.5, half_outer + 0.5, d);
+    if (outer_alpha <= 0.001) {
+        discard;
+    }
+
+    vec4 col = outer_color;
+    if (inner_width > 0.0) {
+        float half_inner = inner_width * 0.5;
+        float inner_mix = 1.0 - smoothstep(half_inner - 0.5, half_inner + 0.5, d);
+        col = mix(outer_color, inner_color, inner_mix);
+    }
+    fragColor = vec4(col.rgb, col.a * outer_alpha);
 }
 """)
     return gpu.shader.create_from_info(info)
