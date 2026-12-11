@@ -5,7 +5,7 @@ import math
 import struct
 import time
 import traceback
-import numpy as np
+import numpy
 from gpu_extras.batch import batch_for_shader
 from bpy.app.handlers import persistent
 from . import utils
@@ -189,7 +189,7 @@ def _build_obj_data(obj, uv_id_mode, uv_id_alpha,
         bm_copy.verts.ensure_lookup_table()
         bm_copy.verts.index_update()
         if len(bm_copy.faces) == 0:
-            return None, None, None, None, None
+            return None, None, None, None, None, None
 
         uv_layer     = bm_copy.loops.layers.uv.verify()
         current_uv_hash = _uv_hash(bm_copy, uv_layer)
