@@ -267,9 +267,13 @@ def _rebuild_3d_cache(results, obj_cache):
         vert_indices = []
         heatmap_colors = []
         checker_colors = []
+        total_uv_area = 0.0
+        total_surf_area = 0.0
         
         tri_offset = 0
         for isle in islands:
+            total_uv_area += getattr(isle, 'uv_area', 0.0)
+            total_surf_area += getattr(isle, 'surface_area', 0.0)
             hide_flags = getattr(isle, 'hide_flags', None)
             for i in range(len(isle.tris)):
                 idx_start = (tri_offset + i) * 3
@@ -295,6 +299,8 @@ def _rebuild_3d_cache(results, obj_cache):
             'vert_indices': vert_indices,
             'heatmap_colors': heatmap_colors,
             'checker_colors': checker_colors,
+            'total_uv_area': total_uv_area,
+            'total_surf_area': total_surf_area,
             'batch': None,
             'batch_checker': None
         }

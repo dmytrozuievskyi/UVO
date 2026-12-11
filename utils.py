@@ -82,3 +82,11 @@ def log_error(key: str, e: Exception) -> None:
         print(f"[UVO] {key} error: {e}")
         traceback.print_exc()
         _errors_printed.add(key)
+
+
+def get_pixel_size(context) -> float:
+    """Return OS display pixel scaling factor (2.0 on Retina/HiDPI, 1.0 on standard displays)."""
+    try:
+        return max(1.0, float(context.preferences.system.pixel_size))
+    except Exception:
+        return 1.0
