@@ -1,3 +1,4 @@
+from . import utils
 import bpy
 import gpu
 from gpu_extras.batch import batch_for_shader
@@ -90,65 +91,69 @@ def _get_shader():
 
 
 def draw(stretch_3d_cache, opacity, context, use_tint=False):
-    shader = _get_shader()
-    shader.bind()
-    shader.uniform_float("opacity", opacity)
-    shader.uniform_float("use_tint", 1.0 if use_tint else 0.0)
+    try:
+        shader = _get_shader()
+        shader.bind()
+        shader.uniform_float("opacity", opacity)
+        shader.uniform_float("use_tint", 1.0 if use_tint else 0.0)
     
-    # We use a fixed scale since the mesh doesn't have a "zoom" factor like 2D views
-    # but we could link it to the texture resolution or user target texel.
-    base_multiplier = 0.2
+        # We use a fixed scale since the mesh doesn't have a "zoom" factor like 2D views
+        # but we could link it to the texture resolution or user target texel.
+        base_multiplier = 0.2
     
-    # Compensate for viewport resolution & UI scale so physical size is stable across monitors
-    ui_scale = 1.0
-    if hasattr(context, 'preferences'):
-        if hasattr(context.preferences, 'system') and hasattr(context.preferences.system, 'ui_scale'):
-            ui_scale = context.preferences.system.ui_scale
-        elif hasattr(context.preferences, 'view') and hasattr(context.preferences.view, 'ui_scale'):
-            ui_scale = context.preferences.view.ui_scale
+        # Compensate for viewport resolution & UI scale so physical size is stable across monitors
+        ui_scale = 1.0
+        if hasattr(context, 'preferences'):
+            if hasattr(context.preferences, 'system') and hasattr(context.preferences.system, 'ui_scale'):
+                ui_scale = context.preferences.system.ui_scale
+            elif hasattr(context.preferences, 'view') and hasattr(context.preferences.view, 'ui_scale'):
+                ui_scale = context.preferences.view.ui_scale
             
-    viewport_height = max(1.0, float(context.region.height))
+        viewport_height = max(1.0, float(context.region.height))
     
-    # This formula ensures that squares take up proportionally more pixels on higher res or higher UI scale.
-    res_factor = (viewport_height / 1080.0) / max(0.1, ui_scale)
+        # This formula ensures that squares take up proportionally more pixels on higher res or higher UI scale.
+        res_factor = (viewport_height / 1080.0) / max(0.1, ui_scale)
     
-    u_view_distance = 10.0
-    if hasattr(context, 'region_data') and hasattr(context.region_data, 'view_distance'):
-        u_view_distance = float(context.region_data.view_distance)
-    shader.uniform_float("u_view_distance", u_view_distance)
+        u_view_distance = 10.0
+        if hasattr(context, 'region_data') and hasattr(context.region_data, 'view_distance'):
+            u_view_distance = float(context.region_data.view_distance)
+        shader.uniform_float("u_view_distance", u_view_distance)
 
-    base_mv = gpu.matrix.get_model_view_matrix()
-    base_proj = gpu.matrix.get_projection_matrix()
+        base_mv = gpu.matrix.get_model_view_matrix()
+        base_proj = gpu.matrix.get_projection_matrix()
 
-    for obj_name, cache in stretch_3d_cache.items():
-        batch_key = 'batch_checker'
-        if cache.get(batch_key) is None:
-            if not cache.get('world_coords') or not cache.get('uv_coords') or not cache.get('checker_colors'):
-                continue
-            cache[batch_key] = batch_for_shader(
-                shader, 'TRIS',
-                {
-                    "pos": cache['world_coords'], 
-                    "realUV": cache['uv_coords'],
-                    "heatColor": cache['checker_colors']
-                }
-            )
+        for obj_name, cache in stretch_3d_cache.items():
+            batch_key = 'batch_checker'
+            if cache.get(batch_key) is None:
+                if not cache.get('world_coords') or not cache.get('uv_coords') or not cache.get('checker_colors'):
+                    continue
+                cache[batch_key] = batch_for_shader(
+                    shader, 'TRIS',
+                    {
+                        "pos": cache['world_coords'], 
+                        "realUV": cache['uv_coords'],
+                        "heatColor": cache['checker_colors']
+                    }
+                )
             
-        obj = context.scene.objects.get(obj_name)
-        if obj:
-            divisions = 10.0
-            aspect_y = 1.0
-            if hasattr(obj, 'uv_id_props'):
-                res_x = max(1.0, float(obj.uv_id_props.tex_res_x))
-                res_y = max(1.0, float(obj.uv_id_props.tex_res_y))
-                divisions = res_x / 100.0
-                aspect_y = res_y / res_x
+            obj = context.scene.objects.get(obj_name)
+            if obj:
+                divisions = 10.0
+                aspect_y = 1.0
+                if hasattr(obj, 'uv_id_props'):
+                    res_x = max(1.0, float(obj.uv_id_props.tex_res_x))
+                    res_y = max(1.0, float(obj.uv_id_props.tex_res_y))
+                    divisions = res_x / 100.0
+                    aspect_y = res_y / res_x
             
-            divisions = max(2.0, divisions)
-            divisions = divisions * base_multiplier * res_factor
+                divisions = max(2.0, divisions)
+                divisions = divisions * base_multiplier * res_factor
             
-            shader.uniform_float("divisions", divisions)
-            shader.uniform_float("aspect_y", aspect_y)
-            shader.uniform_float("ModelViewMatrix", base_mv)
-            shader.uniform_float("ProjectionMatrix", base_proj)
-            cache[batch_key].draw(shader)
+                shader.uniform_float("divisions", divisions)
+                shader.uniform_float("aspect_y", aspect_y)
+                shader.uniform_float("ModelViewMatrix", base_mv)
+                shader.uniform_float("ProjectionMatrix", base_proj)
+                cache[batch_key].draw(shader)
+
+    except Exception as e:
+        utils.log_error("stretch_3d_checker", e)

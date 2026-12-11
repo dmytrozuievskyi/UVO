@@ -36,7 +36,8 @@ def get_string_hash(s):
     return (h & 0xFFFFFF) / 0x1000000
 
 
-_last: dict = {}
+_last = {}
+_errors_printed = set()
 
 
 
@@ -73,3 +74,12 @@ def log_clear() -> None:
     global _cached_debug
     _cached_debug = None
     _last.clear()
+    _errors_printed.clear()
+
+def log_error(key: str, e: Exception) -> None:
+    """Print [UVO] <key> error: <e> and traceback only once to avoid console spam."""
+    if key not in _errors_printed:
+        print(f"[UVO] {key} error: {e}")
+        import traceback
+        traceback.print_exc()
+        _errors_printed.add(key)

@@ -1,6 +1,6 @@
+from . import utils
 import gpu
 import math
-import traceback
 from gpu_extras.batch import batch_for_shader
 from . import stretch
 
@@ -96,15 +96,11 @@ def build_geometry_batch(obj_cache, props):
         return batch_for_shader(shader, 'TRIS', {"pos": coords, "color": colors})
 
     except Exception as e:
-        print(f"[UVO] stretch_heatmap build_geometry_batch error: {e}")
-        traceback.print_exc()
+        utils.log_error("stretch_heatmap_build", e)
         return False
 
 
-_draw_error_printed = False
-
 def draw(batch, opacity, transparent_gray=False):
-    global _draw_error_printed
     shader = _get_shader()
     if shader and batch:
         try:
@@ -113,10 +109,7 @@ def draw(batch, opacity, transparent_gray=False):
             shader.uniform_int("transparent_gray", 1 if transparent_gray else 0)
             batch.draw(shader)
         except Exception as e:
-            if not _draw_error_printed:
-                print(f"[UVO] stretch_heatmap draw error: {e}")
-                traceback.print_exc()
-                _draw_error_printed = True
+            utils.log_error("stretch_heatmap", e)
 
 
 def build_batch_from_precomputed(coords, colors):
@@ -127,6 +120,5 @@ def build_batch_from_precomputed(coords, colors):
     try:
         return batch_for_shader(shader, 'TRIS', {"pos": coords, "color": colors})
     except Exception as e:
-        print(f"[UVO] stretch_heatmap batch_from_precomputed error: {e}")
-        traceback.print_exc()
+        utils.log_error("stretch_heatmap_precomputed", e)
         return False

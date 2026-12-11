@@ -355,7 +355,7 @@ def draw_callback_3d():
             gpu.state.depth_mask_set(True)
             
     except Exception as e:
-        traceback.print_exc()
+        utils.log_error("draw_3d stretch", e)
         gpu.state.depth_mask_set(True)
 
     if not seam_active:
@@ -457,7 +457,7 @@ def draw_callback_3d():
             draw_batch('seam_3d_coords_act', 'seam_3d_batch_act', color_act, 1.0, thickness)
     
     except Exception as e:
-        traceback.print_exc()
+        utils.log_error("draw_3d seams", e)
     finally:
         gpu.state.blend_set('NONE')
         gpu.state.depth_test_set('LESS_EQUAL')

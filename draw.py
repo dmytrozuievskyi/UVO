@@ -1287,8 +1287,7 @@ def draw_callback():
                 padding.batches['bad'].draw(shader)
 
     except Exception as e:
-        utils.log("draw", f"error: {e}")
-        traceback.print_exc()
+        utils.log_error("draw", e)
     finally:
 
         gpu.state.blend_set('NONE')

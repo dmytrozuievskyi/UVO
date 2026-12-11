@@ -1,6 +1,6 @@
+from . import utils
 import gpu
 import math
-import traceback
 from gpu_extras.batch import batch_for_shader
 from . import stretch
 
@@ -92,7 +92,7 @@ def _get_shader():
         _shader = gpu.shader.create_from_info(info)
 
     except Exception as e:
-        print(f"[UVO] stretch_checker shader compile error: {e}")
+        utils.log_error("stretch_checker_shader", e)
         _shader = None
 
     return _shader
@@ -160,16 +160,12 @@ def build_geometry_batch(obj_cache, props):
             "color": colors
         })
     except Exception as e:
-        print(f"[UVO] stretch_checker batch error: {e}")
-        traceback.print_exc()
+        utils.log_error("stretch_checker_batch", e)
         return None
 
 
-_draw_error_printed = False
-
 def draw(batch, opacity, context, use_tint=False):
     """Draw the checker grid."""
-    global _draw_error_printed
     if batch is None:
         return
 
@@ -187,10 +183,7 @@ def draw(batch, opacity, context, use_tint=False):
         shader.uniform_int(  "use_tint",   1 if use_tint else 0)
         batch.draw(shader)
     except Exception as e:
-        if not _draw_error_printed:
-            print(f"[UVO] stretch_checker draw error: {e}")
-            traceback.print_exc()
-            _draw_error_printed = True
+        utils.log_error("stretch_checker", e)
 
 
 def build_batch_from_precomputed(coords, warped_uvs, colors):
@@ -205,8 +198,7 @@ def build_batch_from_precomputed(coords, warped_uvs, colors):
             "color": colors,
         })
     except Exception as e:
-        print(f"[UVO] stretch_checker batch_from_precomputed error: {e}")
-        traceback.print_exc()
+        utils.log_error("stretch_checker_precomputed", e)
         return None
 
 

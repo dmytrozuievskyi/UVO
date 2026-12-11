@@ -1,3 +1,4 @@
+from . import utils
 import bpy
 import gpu
 from gpu_extras.batch import batch_for_shader
@@ -51,24 +52,28 @@ def _get_shader():
 
 
 def draw(stretch_3d_cache, opacity, context):
-    shader = _get_shader()
-    shader.bind()
-    shader.uniform_float("opacity", opacity)
+    try:
+        shader = _get_shader()
+        shader.bind()
+        shader.uniform_float("opacity", opacity)
 
-    base_mv = gpu.matrix.get_model_view_matrix()
-    base_proj = gpu.matrix.get_projection_matrix()
+        base_mv = gpu.matrix.get_model_view_matrix()
+        base_proj = gpu.matrix.get_projection_matrix()
 
-    for obj_name, cache in stretch_3d_cache.items():
-        if cache.get('batch') is None:
-            if not cache.get('world_coords') or not cache.get('heatmap_colors'):
-                continue
-            cache['batch'] = batch_for_shader(
-                shader, 'TRIS',
-                {"pos": cache['world_coords'], "color": cache['heatmap_colors']}
-            )
+        for obj_name, cache in stretch_3d_cache.items():
+            if cache.get('batch') is None:
+                if not cache.get('world_coords') or not cache.get('heatmap_colors'):
+                    continue
+                cache['batch'] = batch_for_shader(
+                    shader, 'TRIS',
+                    {"pos": cache['world_coords'], "color": cache['heatmap_colors']}
+                )
         
-        obj = context.scene.objects.get(obj_name)
-        if obj:
-            shader.uniform_float("ModelViewMatrix", base_mv)
-            shader.uniform_float("ProjectionMatrix", base_proj)
-            cache['batch'].draw(shader)
+            obj = context.scene.objects.get(obj_name)
+            if obj:
+                shader.uniform_float("ModelViewMatrix", base_mv)
+                shader.uniform_float("ProjectionMatrix", base_proj)
+                cache['batch'].draw(shader)
+
+    except Exception as e:
+        utils.log_error("stretch_3d_heatmap", e)
