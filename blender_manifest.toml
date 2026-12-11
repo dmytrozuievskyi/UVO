@@ -29,5 +29,6 @@ website = "https://github.com/dmytrozuievskyi/UVO"
     "/*.zip",
     "/*LICENSE",
     "images/",
-    ".dev/"
+    ".dev/",
+    ".DS_Store"
  ]
