@@ -361,14 +361,14 @@ def register():
         
         if not bpy.app.background:
             # Force decode to prevent lazy-load spinner on first toggle.
-            _ = pcoll["uv_overlay_on"].icon_id
             _ = pcoll["uv_overlay_on"].image_size
-            _ = pcoll["uv_overlay_off"].icon_id
+            _ = pcoll["uv_overlay_on"].icon_id
             _ = pcoll["uv_overlay_off"].image_size
+            _ = pcoll["uv_overlay_off"].icon_id
             for i in range(12):
                 icon = pcoll[f"clock_frame_{i:02d}"]
-                _ = icon.icon_id
                 _ = icon.image_size
+                _ = icon.icon_id
             
         preview_collections["main"] = pcoll
     except Exception as e:
