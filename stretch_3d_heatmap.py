@@ -33,6 +33,7 @@ void main()
 """
 
 def _get_shader():
+    """Compile and cache the 3D stretch heatmap GPU shader."""
     global _shader
     if _shader is None:
         info = gpu.types.GPUShaderCreateInfo()
@@ -52,6 +53,7 @@ def _get_shader():
 
 
 def draw(stretch_3d_cache, opacity, context):
+    """Draw the 3D stretch heatmap overlay across active edit objects."""
     try:
         shader = _get_shader()
         shader.bind()
@@ -59,6 +61,8 @@ def draw(stretch_3d_cache, opacity, context):
 
         base_mv = gpu.matrix.get_model_view_matrix()
         base_proj = gpu.matrix.get_projection_matrix()
+        shader.uniform_float("ModelViewMatrix", base_mv)
+        shader.uniform_float("ProjectionMatrix", base_proj)
 
         for obj_name, cache in stretch_3d_cache.items():
             if cache.get('batch') is None:
@@ -71,8 +75,6 @@ def draw(stretch_3d_cache, opacity, context):
         
             obj = context.scene.objects.get(obj_name)
             if obj:
-                shader.uniform_float("ModelViewMatrix", base_mv)
-                shader.uniform_float("ProjectionMatrix", base_proj)
                 cache['batch'].draw(shader)
 
     except Exception as e:

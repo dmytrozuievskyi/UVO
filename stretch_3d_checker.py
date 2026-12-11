@@ -48,7 +48,7 @@ void main()
     vec3 colLight = vec3(0.1008, 0.1008, 0.1008);
     vec3 col = (cell == 1) ? colLight : colDark;
     
-    if (use_tint == 1.0) {
+    if (use_tint == 1) {
         float tint = v_heatColor.a;
         vec3 targetColor = (cell == 1) ? v_heatColor.rgb : (v_heatColor.rgb * 0.5);
         float mixFactor = min(tint * 1.5, 0.75);
@@ -60,6 +60,7 @@ void main()
 """
 
 def _get_shader():
+    """Compile and cache the 3D stretch checker GPU shader."""
     global _shader
     if _shader is None:
         info = gpu.types.GPUShaderCreateInfo()
@@ -67,7 +68,7 @@ def _get_shader():
         info.push_constant('MAT4',  "ProjectionMatrix")
         info.push_constant('FLOAT', "opacity")
         info.push_constant('FLOAT', "divisions")
-        info.push_constant('FLOAT', "use_tint")
+        info.push_constant('INT',   "use_tint")
         info.push_constant('FLOAT', "u_view_distance")
         info.push_constant('FLOAT', "aspect_y")
         
@@ -91,11 +92,12 @@ def _get_shader():
 
 
 def draw(stretch_3d_cache, opacity, context, use_tint=False):
+    """Draw the 3D stretch checker overlay across active edit objects."""
     try:
         shader = _get_shader()
         shader.bind()
         shader.uniform_float("opacity", opacity)
-        shader.uniform_float("use_tint", 1.0 if use_tint else 0.0)
+        shader.uniform_int("use_tint", 1 if use_tint else 0)
     
         # We use a fixed scale since the mesh doesn't have a "zoom" factor like 2D views
         # but we could link it to the texture resolution or user target texel.
@@ -121,6 +123,8 @@ def draw(stretch_3d_cache, opacity, context, use_tint=False):
 
         base_mv = gpu.matrix.get_model_view_matrix()
         base_proj = gpu.matrix.get_projection_matrix()
+        shader.uniform_float("ModelViewMatrix", base_mv)
+        shader.uniform_float("ProjectionMatrix", base_proj)
 
         for obj_name, cache in stretch_3d_cache.items():
             batch_key = 'batch_checker'
@@ -151,8 +155,6 @@ def draw(stretch_3d_cache, opacity, context, use_tint=False):
             
                 shader.uniform_float("divisions", divisions)
                 shader.uniform_float("aspect_y", aspect_y)
-                shader.uniform_float("ModelViewMatrix", base_mv)
-                shader.uniform_float("ProjectionMatrix", base_proj)
                 cache[batch_key].draw(shader)
 
     except Exception as e:
