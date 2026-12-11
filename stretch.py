@@ -203,7 +203,6 @@ def rebuild(props, obj_cache, context):
     global _geo_batch, _heatmap_batch
     _geo_batch = stretch_checker.build_geometry_batch(obj_cache, props)
     _heatmap_batch = stretch_heatmap.build_geometry_batch(obj_cache, props)
-    clear_3d()
 
 
 def clear_stale(active_names):

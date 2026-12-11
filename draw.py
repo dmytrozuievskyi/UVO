@@ -47,9 +47,10 @@ _job_start_times   = {}
 _PREPASS_FAILED = object()  # sentinel: pre-pass failed, use n=1 fallback
 
 _DEBOUNCE_DELAY = 0.25
-_debounce_fn    = None
-_pending_dispatch = False
-_job_hashes_sent = {}
+_debounce_fn       = None
+_pending_dispatch    = False
+_stretch_params_dirty = False
+_job_hashes_sent     = {}
 
 
 def _schedule_debounce():
@@ -76,6 +77,66 @@ def _cancel_debounce():
         except Exception:
             pass
         _debounce_fn = None
+
+
+def sync_object_tex_settings(scene, include_texel=True):
+    """Sync cached texture resolution (and optionally target texel) from scene objects."""
+    for obj in scene.objects:
+        if obj.name in _obj_cache and hasattr(obj, 'uv_id_props'):
+            _obj_cache[obj.name]['tex_w'] = float(obj.uv_id_props.tex_res_x)
+            _obj_cache[obj.name]['tex_h'] = float(obj.uv_id_props.tex_res_y)
+            if include_texel:
+                _obj_cache[obj.name]['target_texel'] = float(obj.uv_id_props.stretch_internal_texel)
+
+
+def clear_2d_caches(context, clear_obj_cache=True):
+    """Clear 2D overlay batches, preserving _obj_cache and worker polling if 3D stretch is active."""
+    from . import draw_3d
+    props_3d = getattr(context.scene, 'uv_3d_seam_props', None)
+    stretch_3d_active = bool(props_3d and not props_3d.is_muted and draw_3d.any_viewport_stretch_active())
+
+    if clear_obj_cache:
+        _intersect_batches['hatch']   = None
+        _intersect_batches['checker'] = None
+
+    if not stretch_3d_active:
+        _cancel_result_poller()
+        if clear_obj_cache:
+            _obj_cache.clear()
+    else:
+        stretch.clear_2d()
+
+
+def rebuild_stretch(context):
+    """Rebuild 2D and/or 3D stretch asynchronously via worker (with sync fallback)."""
+    global _stretch_params_dirty, _pending_dispatch
+    props = context.scene.uv_id_props
+    props_3d = context.scene.uv_3d_seam_props
+    from . import draw_3d
+
+    stretch_2d_active = props.show_stretch and not props.is_muted
+    stretch_3d_active = draw_3d.any_viewport_stretch_active() and not props_3d.is_muted
+    if not stretch_2d_active and not stretch_3d_active:
+        return
+
+    if not _obj_cache:
+        update_batches_safe(context)
+        _tag_redraw()
+        return
+
+    if _result_timer_fn is not None:
+        _stretch_params_dirty = True
+        _pending_dispatch = True
+        return
+
+    if _dispatch_worker_job(props):
+        _stretch_params_dirty = False
+        _start_result_poller()
+    else:
+        _stretch_params_dirty = False
+        stretch.rebuild(props, _obj_cache, context)
+
+    _tag_redraw()
 
 
 def full_refresh(context):
@@ -513,7 +574,7 @@ def _start_result_poller():
 
 
 def _cancel_result_poller():
-    global _result_timer_fn, _classify_job_id, _stretch_job_id, _pending_dispatch, _job_hashes_sent
+    global _result_timer_fn, _classify_job_id, _stretch_job_id, _pending_dispatch, _stretch_params_dirty, _job_hashes_sent
     if _result_timer_fn is not None:
         try:
             bpy.app.timers.unregister(_result_timer_fn)
@@ -523,6 +584,7 @@ def _cancel_result_poller():
     _classify_job_id = 0
     _stretch_job_id = 0
     _pending_dispatch = False
+    _stretch_params_dirty = False
     _job_hashes_sent.clear()
 
 
@@ -974,7 +1036,7 @@ def _rebuild_padding_batches(props):
 
 
 def update_batches_safe(context):
-    global is_calculating, _obj_cache
+    global is_calculating, _obj_cache, _pending_dispatch, _stretch_params_dirty
 
     if is_calculating:
         return
@@ -1084,8 +1146,8 @@ def update_batches_safe(context):
         needs_classify = props.show_intersect and not props.is_muted and (
             any_changed or (_intersect_batches['hatch'] is None and _result_timer_fn is None))
         
-        needs_2d = (props.show_stretch and not props.is_muted) and (any_changed or stretch._geo_batch is None)
-        needs_3d = stretch_3d_active and (any_changed or not stretch.has_valid_3d_batches(active_names))
+        needs_2d = (props.show_stretch and not props.is_muted) and (any_changed or _stretch_params_dirty or stretch._geo_batch is None)
+        needs_3d = stretch_3d_active and (any_changed or _stretch_params_dirty or not stretch.has_valid_3d_batches(active_names))
         needs_stretch = needs_2d or needs_3d
         utils.log("async", f"dispatch: any_changed={any_changed} needs_2d={needs_2d} needs_3d={needs_3d} valid_3d={stretch.has_valid_3d_batches(active_names) if stretch_3d_active else 'N/A'}")
 
@@ -1093,15 +1155,17 @@ def update_batches_safe(context):
             # Skip if worker already busy; poller will trigger redraw on completion.
             if _result_timer_fn is not None:
                 utils.log("async", "skipping dispatch — worker already busy")
-                global _pending_dispatch
                 _pending_dispatch = True
             elif not _dispatch_worker_job(props):
                 # Sync fallback
                 if needs_classify:
                     _sync_classify(props)
                 if needs_stretch:
+                    _stretch_params_dirty = False
                     stretch.rebuild(props, _obj_cache, context)
             else:
+                if needs_stretch:
+                    _stretch_params_dirty = False
                 _start_result_poller()
 
 

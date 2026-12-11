@@ -28,13 +28,7 @@ def _sync_draw(context):
             bpy.types.SpaceImageEditor.draw_handler_remove(draw.draw_handler, 'WINDOW')
             draw.draw_handler = None
         
-        draw._cancel_result_poller()
-        
-        # When disabling (not just muting), clear caches.
-        if not props.is_muted:
-            draw._obj_cache.clear()
-            draw._intersect_batches['hatch']   = None
-            draw._intersect_batches['checker'] = None
+        draw.clear_2d_caches(context, clear_obj_cache=not props.is_muted)
 
     draw._tag_redraw()
 
@@ -120,18 +114,9 @@ def _propagate_tex_res(self, context):
 def _sync_tex_cache_and_rebuild(self, context):
     """Sync all object tex_w/tex_h caches then rebuild padding & stretch."""
     from . import draw
-    for obj in context.scene.objects:
-        if obj.name in draw._obj_cache and hasattr(obj, 'uv_id_props'):
-            draw._obj_cache[obj.name]['tex_w'] = float(obj.uv_id_props.tex_res_x)
-            draw._obj_cache[obj.name]['tex_h'] = float(obj.uv_id_props.tex_res_y)
-
+    draw.sync_object_tex_settings(context.scene, include_texel=False)
     update_padding_settings(self, context)
-
-    props = context.scene.uv_id_props
-    if props.show_stretch:
-        from . import stretch
-        stretch.rebuild(props, draw._obj_cache, context)
-        draw._tag_redraw()
+    draw.rebuild_stretch(context)
 
 
 def update_tex_res_x(self, context):
@@ -172,23 +157,9 @@ def _do_texel_update():
     global _texel_timer_fn
     _texel_timer_fn = None
     if bpy.context:
-        from . import draw, stretch
-        props = bpy.context.scene.uv_id_props
-        
-        # Update cache so stretch reads the latest object properties
-        for obj in bpy.context.scene.objects:
-            if obj.name in draw._obj_cache and hasattr(obj, 'uv_id_props'):
-                draw._obj_cache[obj.name]['tex_w'] = float(obj.uv_id_props.tex_res_x)
-                draw._obj_cache[obj.name]['tex_h'] = float(obj.uv_id_props.tex_res_y)
-                draw._obj_cache[obj.name]['target_texel'] = float(obj.uv_id_props.stretch_internal_texel)
-                
-        # Send a direct job to the worker to compute with new texel density
-        if draw._dispatch_worker_job(props):
-            draw._start_result_poller()
-        else:
-            stretch.rebuild(props, draw._obj_cache, bpy.context)
-            
-        draw._tag_redraw()
+        from . import draw
+        draw.sync_object_tex_settings(bpy.context.scene, include_texel=True)
+        draw.rebuild_stretch(bpy.context)
     return None
 
 def update_stretch_target_texel(self, context):
