@@ -189,7 +189,9 @@ def draw(batch, opacity, context, use_tint=False):
 def build_batch_from_precomputed(coords, warped_uvs, colors):
     """Build GPU batch from pre-computed worker data (no math, just batch_for_shader)."""
     shader = _get_shader()
-    if shader is None or not coords:
+    if shader is None:
+        return None
+    if not coords:
         return False
     try:
         return batch_for_shader(shader, 'TRIS', {

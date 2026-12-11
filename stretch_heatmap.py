@@ -97,7 +97,7 @@ def build_geometry_batch(obj_cache, props):
 
     except Exception as e:
         utils.log_error("stretch_heatmap_build", e)
-        return False
+        return None
 
 
 def draw(batch, opacity, transparent_gray=False):
@@ -115,10 +115,12 @@ def draw(batch, opacity, transparent_gray=False):
 def build_batch_from_precomputed(coords, colors):
     """Build GPU batch from pre-computed worker data (no math, just batch_for_shader)."""
     shader = _get_shader()
-    if shader is None or not coords:
+    if shader is None:
+        return None
+    if not coords:
         return False
     try:
         return batch_for_shader(shader, 'TRIS', {"pos": coords, "color": colors})
     except Exception as e:
         utils.log_error("stretch_heatmap_precomputed", e)
-        return False
+        return None

@@ -1295,9 +1295,8 @@ def draw_callback():
 
 
 def register():
-    if depsgraph_update_handler in bpy.app.handlers.depsgraph_update_post:
-        bpy.app.handlers.depsgraph_update_post.remove(depsgraph_update_handler)
-    bpy.app.handlers.depsgraph_update_post.append(depsgraph_update_handler)
+    if depsgraph_update_handler not in bpy.app.handlers.depsgraph_update_post:
+        bpy.app.handlers.depsgraph_update_post.append(depsgraph_update_handler)
 
 
 def unregister():
