@@ -897,7 +897,7 @@ def generate_cross_hatch(tris, gap=0.01, angle_deg=45):
 
 
 def normalize_island(isle):
-    """Translate island so its centroid sits in tile (0,0). Recomputes uv_key with modulo."""
+    """Translate island so its centroid sits in tile (0,0). Preserves boundary_segs and uv_key."""
     if not isle.tris:
         norm               = Island([], isle.color, isle.object_name)
         norm.boundary_segs = []
@@ -906,18 +906,23 @@ def normalize_island(isle):
 
     cx = (isle.aabb[0] + isle.aabb[2]) * 0.5
     cy = (isle.aabb[1] + isle.aabb[3]) * 0.5
-    du = max(0, math.floor(cx))
-    dv = max(0, math.floor(cy))
+    du = math.floor(cx)
+    dv = math.floor(cy)
+    if du == 0 and dv == 0:
+        return isle
 
     translated_tris = [
         tuple((u - du, v - dv) for u, v in tri)
         for tri in isle.tris
     ]
     norm               = Island(translated_tris, isle.color, isle.object_name)
-    norm.boundary_segs = []
+    norm.boundary_segs = [
+        ((p1[0] - du, p1[1] - dv), (p2[0] - du, p2[1] - dv))
+        for p1, p2 in isle.boundary_segs
+    ]
     norm.uv_key        = (
         frozenset(
-            (round(u % 1.0, UV_DECIMAL), round(v % 1.0, UV_DECIMAL))
+            (round(u - du, UV_DECIMAL), round(v - dv, UV_DECIMAL))
             for u, v in isle.uv_key
         )
         if isle.uv_key else None

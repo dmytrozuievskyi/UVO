@@ -807,7 +807,7 @@ def _rebuild_hatch_from_cache(props):
 def _island_in_tile0(isle):
     cx = (isle.aabb[0] + isle.aabb[2]) * 0.5
     cy = (isle.aabb[1] + isle.aabb[3]) * 0.5
-    return (max(0, math.floor(cx)) == 0 and max(0, math.floor(cy)) == 0)
+    return (math.floor(cx) == 0 and math.floor(cy) == 0)
 
 
 def _build_offscreen_tris(all_islands_flat, global_inter, global_inter_pairs,
