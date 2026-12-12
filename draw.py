@@ -25,6 +25,7 @@ _isect_cross_cache = {}
 
 _intersect_batches = {'hatch': None, 'checker': None}
 _intersect_raw = {'hatch': None, 'checker': None}
+_classify_valid = False
 
 _hatch_seg_cache       = {}
 _cross_hatch_seg_cache = {}
@@ -91,6 +92,7 @@ def sync_object_tex_settings(scene, include_texel=True):
 
 def clear_2d_caches(context, clear_obj_cache=True):
     """Clear 2D overlay batches, preserving _obj_cache and worker polling if 3D stretch is active."""
+    global _classify_valid
     from . import draw_3d
     props_3d = getattr(context.scene, 'uv_3d_seam_props', None)
     stretch_3d_active = bool(props_3d and not props_3d.is_muted and draw_3d.any_viewport_stretch_active())
@@ -98,6 +100,9 @@ def clear_2d_caches(context, clear_obj_cache=True):
     if clear_obj_cache:
         _intersect_batches['hatch']   = None
         _intersect_batches['checker'] = None
+        _intersect_raw['hatch']       = None
+        _intersect_raw['checker']     = None
+        _classify_valid = False
 
     if not stretch_3d_active:
         _cancel_result_poller()
@@ -129,7 +134,7 @@ def rebuild_stretch(context):
         _pending_dispatch = True
         return
 
-    if _dispatch_worker_job(props):
+    if _dispatch_worker_job(props, do_classify=False, do_stretch=True):
         _stretch_params_dirty = False
         _start_result_poller()
     else:
@@ -141,12 +146,18 @@ def rebuild_stretch(context):
 
 def full_refresh(context):
     """Clear all caches and rebuild. Call when settings change (opacity, mode, etc.)."""
+    global _classify_valid
     _cancel_result_poller()
     _obj_cache.clear()
     _isect_self_cache.clear()
     _isect_cross_cache.clear()
     _hatch_seg_cache.clear()
     _cross_hatch_seg_cache.clear()
+    _intersect_batches['hatch']   = None
+    _intersect_batches['checker'] = None
+    _intersect_raw['hatch']       = None
+    _intersect_raw['checker']     = None
+    _classify_valid = False
     
     pkg = sys.modules.get(__package__)
     if pkg:
@@ -439,7 +450,7 @@ def _serialize_islands_for_worker(tiled):
     return objects, cross_prev
 
 
-def _dispatch_worker_job(props):
+def _dispatch_worker_job(props, do_classify=None, do_stretch=None):
     """Sync island data (Delta-IPC) and dispatch a unified compute job to the worker."""
     global _classify_job_id, _stretch_job_id
     pkg = sys.modules.get(__package__)
@@ -449,11 +460,13 @@ def _dispatch_worker_job(props):
     if pkg.get_worker_process() is None or pkg.get_worker_process().poll() is not None:
         pkg.start_worker()
 
-    do_classify = props.show_intersect and not props.is_muted
-    from . import draw_3d
-    props_3d = bpy.context.scene.uv_3d_seam_props
-    stretch_3d_active = draw_3d.any_viewport_stretch_active() and not props_3d.is_muted
-    do_stretch  = (props.show_stretch and not props.is_muted) or stretch_3d_active
+    if do_classify is None:
+        do_classify = props.show_intersect and not props.is_muted
+    if do_stretch is None:
+        from . import draw_3d
+        props_3d = bpy.context.scene.uv_3d_seam_props
+        stretch_3d_active = draw_3d.any_viewport_stretch_active() and not props_3d.is_muted
+        do_stretch  = (props.show_stretch and not props.is_muted) or stretch_3d_active
     tiled = (props.intersect_uv_mode == 'TILED')
     objects, cross_prev = _serialize_islands_for_worker(tiled)
 
@@ -669,7 +682,7 @@ def _apply_worker_result(result):
 
 def _rebuild_hatch_from_cache(props):
     """Rebuild hatch/checker GPU batches from classify caches (no re-classification)."""
-    global _inter_island_tris, _inter_gray, _inter_threshold
+    global _inter_island_tris, _inter_gray, _inter_threshold, _classify_valid
 
     shader   = _get_shader()
     opacity  = props.intersect_opacity
@@ -783,6 +796,7 @@ def _rebuild_hatch_from_cache(props):
     # Offscreen tris
     _build_offscreen_tris(all_islands_flat, global_inter, global_inter_pairs,
                           tile_crossing_flat, tiled)
+    _classify_valid = True
     utils.log("async", f"hatch rebuilt: hatch_segs={len(hatch_coords)//2} "
               f"stack={len(global_stack)} hits={_hits} miss={_miss}")
 
@@ -1036,7 +1050,7 @@ def _rebuild_padding_batches(props):
 
 
 def update_batches_safe(context):
-    global is_calculating, _obj_cache, _pending_dispatch, _stretch_params_dirty
+    global is_calculating, _obj_cache, _pending_dispatch, _stretch_params_dirty, _classify_valid
 
     if is_calculating:
         return
@@ -1143,20 +1157,23 @@ def update_batches_safe(context):
         stretch.clear_stale(active_names)
 
 
+        if any_changed:
+            _classify_valid = False
+
         needs_classify = props.show_intersect and not props.is_muted and (
-            any_changed or (_intersect_batches['hatch'] is None and _result_timer_fn is None))
+            any_changed or (not _classify_valid and _result_timer_fn is None))
         
         needs_2d = (props.show_stretch and not props.is_muted) and (any_changed or _stretch_params_dirty or stretch._geo_batch is None)
         needs_3d = stretch_3d_active and (any_changed or _stretch_params_dirty or not stretch.has_valid_3d_batches(active_names))
         needs_stretch = needs_2d or needs_3d
-        utils.log("async", f"dispatch: any_changed={any_changed} needs_2d={needs_2d} needs_3d={needs_3d} valid_3d={stretch.has_valid_3d_batches(active_names) if stretch_3d_active else 'N/A'}")
+        utils.log("async", f"dispatch: any_changed={any_changed} needs_classify={needs_classify} needs_2d={needs_2d} needs_3d={needs_3d} valid_3d={stretch.has_valid_3d_batches(active_names) if stretch_3d_active else 'N/A'}")
 
         if needs_classify or needs_stretch:
             # Skip if worker already busy; poller will trigger redraw on completion.
             if _result_timer_fn is not None:
                 utils.log("async", "skipping dispatch — worker already busy")
                 _pending_dispatch = True
-            elif not _dispatch_worker_job(props):
+            elif not _dispatch_worker_job(props, do_classify=needs_classify, do_stretch=needs_stretch):
                 # Sync fallback
                 if needs_classify:
                     _sync_classify(props)
@@ -1172,6 +1189,9 @@ def update_batches_safe(context):
         if not (props.show_intersect and not props.is_muted):
             _intersect_batches['hatch']   = None
             _intersect_batches['checker'] = None
+            _intersect_raw['hatch']       = None
+            _intersect_raw['checker']     = None
+            _classify_valid = False
             
         if not (props.show_stretch and not props.is_muted):
             # Only clear 2D batches if 2D is off
@@ -1216,8 +1236,11 @@ def depsgraph_update_handler(scene, depsgraph):
             stretch.clear()
             stretch.clear_3d()
 
-        global _inter_island_tris
+        global _inter_island_tris, _classify_valid
         _inter_island_tris = []
+        _intersect_raw['hatch'] = None
+        _intersect_raw['checker'] = None
+        _classify_valid = False
         offscreen.mark_dirty()
         _cancel_debounce()
         try:
@@ -1363,7 +1386,7 @@ def register():
 
 def unregister():
     global draw_handler, _shader
-    global _inter_island_tris, _inter_gray, _inter_threshold
+    global _inter_island_tris, _inter_gray, _inter_threshold, _classify_valid
 
     if draw_handler:
         bpy.types.SpaceImageEditor.draw_handler_remove(draw_handler, 'WINDOW')
@@ -1387,6 +1410,10 @@ def unregister():
     if _intersect_batches is not None:
         _intersect_batches['hatch']   = None
         _intersect_batches['checker'] = None
+    if _intersect_raw is not None:
+        _intersect_raw['hatch']   = None
+        _intersect_raw['checker'] = None
+    _classify_valid    = False
     _inter_island_tris = []
     _inter_gray        = 0.5
     _inter_threshold   = 0.6
