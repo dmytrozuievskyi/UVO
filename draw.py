@@ -821,6 +821,7 @@ def _build_offscreen_tris(all_islands_flat, global_inter, global_inter_pairs,
 
 
     if tiled:
+        painted_crossing = set()
         for fi in tile_crossing_flat:
             isle = all_islands_flat[fi]
             mn_u, mn_v, mx_u, mx_v = isle.aabb
@@ -830,9 +831,10 @@ def _build_offscreen_tris(all_islands_flat, global_inter, global_inter_pairs,
                 inter_tris_raw.append(isle.tris)
                 inter_tris_raw.append(isle.tris)
                 n_unique += 1
+                painted_crossing.add(fi)
 
         for fi_a, fi_b in global_inter_pairs:
-            if fi_a in tile_crossing_flat or fi_b in tile_crossing_flat:
+            if fi_a in painted_crossing or fi_b in painted_crossing:
                 continue
             isle_a = all_islands_flat[fi_a]
             isle_b = all_islands_flat[fi_b]
