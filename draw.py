@@ -45,8 +45,6 @@ _busy_frame        = 0
 _job_start_times   = {}
 
 
-_PREPASS_FAILED = object()  # sentinel: pre-pass failed, use n=1 fallback
-
 _DEBOUNCE_DELAY = 0.25
 _debounce_fn       = None
 _pending_dispatch    = False
@@ -233,20 +231,46 @@ def _mesh_connected_groups(bm):
     return groups
 
 
+def _build_connected_id_coords(islands, topo_groups, group_offset, total_global_groups, alpha):
+    """Build per-island UV ID triangle coords/colors from 3D-connected face groups."""
+    face_to_color = {}
+    for gi, group in enumerate(topo_groups):
+        col = utils.get_distinct_color(
+            group_offset + gi, total_global_groups, seed_offset=0.0, alpha=alpha
+        )
+        for fidx in group:
+            face_to_color[fidx] = col
+
+    coords, colors = [], []
+    for isle in islands:
+        if not isle.tris:
+            continue
+        col = None
+        for fidx in getattr(isle, 'face_indices', ()):
+            col = face_to_color.get(fidx)
+            if col:
+                break
+        if not col:
+            continue
+        for tri in isle.tris:
+            for v in tri:
+                coords.append((v[0], v[1], 0.0))
+                colors.append(col)
+    return coords, colors
+
+
 def _build_obj_data(obj, uv_id_mode, uv_id_alpha,
                     obj_index=0, total_objs=1,
-                    group_offset=0, total_global_groups=1,
-                    precomputed_groups=None,
                     eval_verts=None):
     _t_start = time.perf_counter()
     if obj.mode != 'EDIT':
-        return None, None, None, None, None, None
+        return None, None, None, None, None, None, None
     bm_copy = None
     try:
         bm_live = bmesh.from_edit_mesh(obj.data)
         bm_copy = bm_live.copy()
     except Exception:
-        return None, None, None, None, None, None
+        return None, None, None, None, None, None, None
 
     _t_copy = time.perf_counter()
     utils.log("timing_build", f"bm.copy: {(_t_copy - _t_start)*1000:.1f}ms")
@@ -260,7 +284,7 @@ def _build_obj_data(obj, uv_id_mode, uv_id_alpha,
         bm_copy.verts.ensure_lookup_table()
         bm_copy.verts.index_update()
         if len(bm_copy.faces) == 0:
-            return None, None, None, None, None, None
+            return None, None, None, None, None, None, None
 
         uv_layer     = bm_copy.loops.layers.uv.verify()
         current_uv_hash = _uv_hash(bm_copy, uv_layer)
@@ -276,13 +300,13 @@ def _build_obj_data(obj, uv_id_mode, uv_id_alpha,
         utils.log("id_cache", f"{obj.name}: uv_same={uv_same} geo_same={geo_same} dirty={geo_dirty} cur_geo={current_geo_hash} cached_geo={cached.get('geo_hash') if cached else 'N/A'}")
         if uv_same and geo_same and not geo_dirty:
             utils.log("id_cache", f"{obj.name}: hit (uv={current_uv_hash}, geo={current_geo_hash})")
-            return (current_uv_hash, current_geo_hash), None, None, None, None, None
+            return (current_uv_hash, current_geo_hash), None, None, None, None, None, None
         if uv_same and geo_same and geo_dirty:
             # False alarm: depsgraph reported geometry changed but hash is identical.
             # Clear dirty flag and skip expensive island extraction.
             cached['_geo_dirty'] = False
             utils.log("id_cache", f"{obj.name}: false alarm — hash unchanged, clearing dirty")
-            return (current_uv_hash, current_geo_hash), None, None, None, None, None
+            return (current_uv_hash, current_geo_hash), None, None, None, None, None, None
 
         obj_seed = utils.get_string_hash(obj.name)
         islands  = intersect.extract_islands(
@@ -298,6 +322,19 @@ def _build_obj_data(obj, uv_id_mode, uv_id_alpha,
             f"{sum(len(i.boundary_segs) for i in islands)} boundary_segs"
         ))
 
+        face_count = len(bm_copy.faces)
+        topo_groups = None
+        if uv_id_mode == 'CONNECTED':
+            if (cached and geo_same
+                    and cached.get('face_count') == face_count
+                    and cached.get('topo_groups') is not None):
+                topo_groups = cached['topo_groups']
+            else:
+                try:
+                    topo_groups = _mesh_connected_groups(bm_copy)
+                except Exception:
+                    topo_groups = [set(f.index for f in bm_copy.faces)]
+
         coords, colors = [], []
 
         if uv_same and not geo_same:
@@ -306,59 +343,25 @@ def _build_obj_data(obj, uv_id_mode, uv_id_alpha,
                 coords = cached['id_coords']
                 colors = cached['id_rgba']
         
-        if not coords:
-            if uv_id_mode == 'OBJECT':
-                obj_col = utils.get_distinct_color(
-                    obj_index, total_objs, seed_offset=0.0, alpha=uv_id_alpha
-                )
-                for isle in islands:
-                    for tri in isle.tris:
-                        for v in tri:
-                            coords.append((v[0], v[1], 0.0))
-                            colors.append(obj_col)
-            else:
-                # CONNECTED: one colour per 3D-connected piece, global palette.
-                if precomputed_groups is _PREPASS_FAILED:
-                    topo_groups = [set(f.index for f in bm_copy.faces)]
-                elif precomputed_groups:
-                    topo_groups = precomputed_groups
-                else:
-                    topo_groups = _mesh_connected_groups(bm_copy)
-    
-                face_to_color = {}
-                for gi, group in enumerate(topo_groups):
-                    global_idx = group_offset + gi
-                    col = utils.get_distinct_color(
-                        global_idx, total_global_groups, seed_offset=0.0, alpha=uv_id_alpha
-                    )
-                    for fidx in group:
-                        face_to_color[fidx] = col
-                
-                for isle in islands:
-                    if not isle.tris:
-                        continue
-                    col = None
-                    for fidx in getattr(isle, 'face_indices', []):
-                        col = face_to_color.get(fidx)
-                        if col:
-                            break
-                    if not col:
-                        continue
-                    
-                    for tri in isle.tris:
-                        for v in tri:
-                            coords.append((v[0], v[1], 0.0))
-                            colors.append(col)
+        if not coords and uv_id_mode == 'OBJECT':
+            obj_col = utils.get_distinct_color(
+                obj_index, total_objs, seed_offset=0.0, alpha=uv_id_alpha
+            )
+            for isle in islands:
+                for tri in isle.tris:
+                    for v in tri:
+                        coords.append((v[0], v[1], 0.0))
+                        colors.append(obj_col)
 
         _t_groups = time.perf_counter()
         utils.log("timing_build", f"groups_and_coords: {(_t_groups - _t_extract)*1000:.1f}ms")
 
         # Batch compilation is deferred to draw_callback for safety during file load
-        return (current_uv_hash, current_geo_hash), None, islands, list(coords), list(colors), len(bm_copy.faces)
+        return (current_uv_hash, current_geo_hash), None, islands, list(coords), list(colors), face_count, topo_groups
 
     except Exception as e:
         utils.log("build", f"error ({obj.name}): {e}")
-        return (current_uv_hash, current_geo_hash), None, None, None, None, None
+        return (current_uv_hash, current_geo_hash), None, None, None, None, None, None
     finally:
         if bm_copy:
             bm_copy.free()
@@ -1075,25 +1078,6 @@ def update_batches_safe(context):
         )
         total_objs = len(edit_objs)
 
-        # Pre-count connected groups for global palette.
-        group_offsets       = {}
-        precomp_groups      = {}
-        total_global_groups = 0
-        if uv_id_mode == 'CONNECTED':
-            for obj in edit_objs:
-                try:
-                    bm_live = bmesh.from_edit_mesh(obj.data)
-
-                    groups = _mesh_connected_groups(bm_live)
-                    precomp_groups[obj.name] = groups
-                    n = len(groups)
-                except Exception:
-                    precomp_groups[obj.name] = _PREPASS_FAILED
-                    n = 1
-                group_offsets[obj.name] = total_global_groups
-                total_global_groups    += n
-            total_global_groups = max(total_global_groups, 1)
-
         for obj_index, obj in enumerate(edit_objs):
             active_names.add(obj.name)
 
@@ -1109,11 +1093,8 @@ def update_batches_safe(context):
                 except Exception:
                     eval_verts = None
 
-            new_hashes, new_id_batch, new_islands, new_id_coords, new_id_rgba, new_face_count = _build_obj_data(
+            new_hashes, new_id_batch, new_islands, new_id_coords, new_id_rgba, new_face_count, new_topo_groups = _build_obj_data(
                 obj, uv_id_mode, uv_id_alpha, obj_index, total_objs,
-                group_offset=group_offsets.get(obj.name, 0),
-                total_global_groups=total_global_groups,
-                precomputed_groups=precomp_groups.get(obj.name),
                 eval_verts=eval_verts
             )
 
@@ -1123,7 +1104,8 @@ def update_batches_safe(context):
                 new_uv_hash, new_geo_hash = None, None
 
             if new_islands is not None:
-                _obj_cache[obj.name] = {
+                prev_cache = _obj_cache.get(obj.name)
+                entry = {
                     'hash':      new_uv_hash,
                     'geo_hash':  new_geo_hash,
                     'id_batch':  new_id_batch,
@@ -1131,10 +1113,15 @@ def update_batches_safe(context):
                     'id_coords': new_id_coords,
                     'id_rgba':   new_id_rgba,
                     'face_count': new_face_count,
+                    'topo_groups': new_topo_groups,
                     'tex_w':     float(obj.uv_id_props.tex_res_x),
                     'tex_h':     float(obj.uv_id_props.tex_res_y),
                     'target_texel': float(obj.uv_id_props.stretch_internal_texel),
                 }
+                if new_id_coords and prev_cache:
+                    entry['_connected_offset'] = prev_cache.get('_connected_offset')
+                    entry['_connected_total'] = prev_cache.get('_connected_total')
+                _obj_cache[obj.name] = entry
                 # Keep classify caches — worker needs previous state for pair-cache diffs.
                 any_changed = True
             elif new_uv_hash is not None and obj.name not in _obj_cache:
@@ -1153,6 +1140,32 @@ def update_batches_safe(context):
                     if name in pk:
                         del _isect_cross_cache[pk]
                 any_changed = True
+
+        if uv_id_mode == 'CONNECTED':
+            active_edit_names = [o.name for o in edit_objs if o.name in _obj_cache]
+            total_global_groups = max(
+                sum(max(len(_obj_cache[n].get('topo_groups') or ()), 1) for n in active_edit_names),
+                1
+            )
+            offset = 0
+            for name in active_edit_names:
+                cache = _obj_cache[name]
+                groups = cache.get('topo_groups') or []
+                needs_id_build = (
+                    not cache.get('id_coords')
+                    or cache.get('_connected_offset') != offset
+                    or cache.get('_connected_total') != total_global_groups
+                )
+                if needs_id_build and cache.get('islands') and groups:
+                    coords, colors = _build_connected_id_coords(
+                        cache['islands'], groups, offset, total_global_groups, uv_id_alpha
+                    )
+                    cache['id_coords'] = coords
+                    cache['id_rgba']   = colors
+                    cache['id_batch']  = None
+                cache['_connected_offset'] = offset
+                cache['_connected_total']  = total_global_groups
+                offset += max(len(groups), 1)
                 
         stretch.clear_stale(active_names)
 
