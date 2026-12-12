@@ -136,7 +136,12 @@ def extract_islands(bm_copy, uv_layer, alpha_val, obj_seed, utils_mod,
     utils_mod.log("timing_extract", f"flood_fill: {(t2-t1)*1000:.1f}ms")
 
     islands = []
-    t_fan = 0.0
+    t_calc0 = time.perf_counter()
+    bm_copy.normal_update()
+    face_tris = {}
+    for tri in bm_copy.calc_loop_triangles():
+        face_tris.setdefault(tri[0].face.index, []).append(tri)
+    t_fan = time.perf_counter() - t_calc0
     t_key = 0.0
     t_bound = 0.0
 
@@ -148,7 +153,7 @@ def extract_islands(bm_copy, uv_layer, alpha_val, obj_seed, utils_mod,
         island_faces = [bm_copy.faces[i] for i in face_index_set]
         
         ta = time.perf_counter()
-        tris, world_tris, vert_indices, hide_flags, jacobians, uv_area, surf_area = _fan_tris_and_data(island_faces, uv_layer, matrix_world, eval_verts)
+        tris, world_tris, vert_indices, hide_flags, jacobians, uv_area, surf_area = _fan_tris_and_data(island_faces, uv_layer, matrix_world, eval_verts, face_tris)
         tb = time.perf_counter()
         t_fan += (tb - ta)
 
@@ -268,105 +273,7 @@ def _emit_triangle(l0, l1, l2, uv_layer, matrix_world, has_matrix, is_hidden, tr
     jacobians.append((M00, M01, M10, M11))
     return uv_area, surf_area
 
-def _point_in_triangle_uv(p, a, b, c):
-    v0 = b - a
-    v1 = c - a
-    v2 = p - a
-
-    d00 = v0.dot(v0)
-    d01 = v0.dot(v1)
-    d11 = v1.dot(v1)
-    d20 = v2.dot(v0)
-    d21 = v2.dot(v1)
-
-    denom = d00 * d11 - d01 * d01
-    if abs(denom) < 1e-12:
-        return False
-
-    v = (d11 * d20 - d01 * d21) / denom
-    w = (d00 * d21 - d01 * d20) / denom
-    u = 1.0 - v - w
-
-    return (u >= -1e-5) and (v >= -1e-5) and (w >= -1e-5)
-
-def _earclip_decompose(loops, uv_layer, matrix_world, has_matrix, is_hidden, tris, world_tris, vert_indices, hide_flags, jacobians, identity_j, eval_verts=None):
-    n = len(loops)
-    verts = [(loops[i], loops[i][uv_layer].uv) for i in range(n)]
-    indices = list(range(n))
-
-    signed_area = sum(
-        verts[i][1].x * verts[(i+1)%n][1].y - verts[(i+1)%n][1].x * verts[i][1].y
-        for i in range(n)
-    )
-    ccw = signed_area > 0
-    total_uv = 0.0
-    total_surf = 0.0
-
-    while len(indices) > 2:
-        ear_found = False
-        for offset in range(len(indices)):
-            i = (offset + 1) % len(indices)
-            prev_i = (i - 1) % len(indices)
-            next_i = (i + 1) % len(indices)
-
-            idx_prev = indices[prev_i]
-            idx_curr = indices[i]
-            idx_next = indices[next_i]
-
-            a = verts[idx_prev][1]
-            b = verts[idx_curr][1]
-            c = verts[idx_next][1]
-
-            cross = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
-            if (ccw and cross <= 0) or (not ccw and cross >= 0):
-                continue
-
-            is_ear = True
-            for j in range(len(indices)):
-                if j in (prev_i, i, next_i):
-                    continue
-                p = verts[indices[j]][1]
-                if _point_in_triangle_uv(p, a, b, c):
-                    is_ear = False
-                    break
-
-            if is_ear:
-                uv_a, surf_a = _emit_triangle(verts[idx_prev][0], verts[idx_curr][0], verts[idx_next][0], 
-                                                    uv_layer, matrix_world, has_matrix, is_hidden, 
-                                                    tris, world_tris, vert_indices, hide_flags, jacobians, identity_j, eval_verts)
-                total_uv += uv_a
-                total_surf += surf_a
-                indices.pop(i)
-                ear_found = True
-                break
-
-        if not ear_found:
-            l0 = verts[indices[0]][0]
-            for i in range(1, len(indices) - 1):
-                l1 = verts[indices[i]][0]
-                l2 = verts[indices[i + 1]][0]
-                uv_a, surf_a = _emit_triangle(l0, l1, l2, uv_layer, matrix_world, has_matrix, is_hidden, 
-                                              tris, world_tris, vert_indices, hide_flags, jacobians, identity_j, eval_verts)
-                total_uv += uv_a
-                total_surf += surf_a
-            break
-            
-    return total_uv, total_surf
-
-def _fan_decompose(loops, uv_layer, matrix_world, has_matrix, is_hidden, tris, world_tris, vert_indices, hide_flags, jacobians, identity_j, eval_verts=None):
-    l0 = loops[0]
-    total_uv = 0.0
-    total_surf = 0.0
-    for i in range(1, len(loops) - 1):
-        l1 = loops[i]
-        l2 = loops[i + 1]
-        uv_a, surf_a = _emit_triangle(l0, l1, l2, uv_layer, matrix_world, has_matrix, is_hidden, 
-                                      tris, world_tris, vert_indices, hide_flags, jacobians, identity_j, eval_verts)
-        total_uv += uv_a
-        total_surf += surf_a
-    return total_uv, total_surf
-
-def _fan_tris_and_data(faces, uv_layer, matrix_world, eval_verts=None):
+def _fan_tris_and_data(faces, uv_layer, matrix_world, eval_verts=None, face_tris=None):
     tris = []
     world_tris = []
     vert_indices = []
@@ -375,26 +282,25 @@ def _fan_tris_and_data(faces, uv_layer, matrix_world, eval_verts=None):
     total_uv_area = 0.0
     total_surf_area = 0.0
 
+    if not face_tris:
+        return tris, world_tris, vert_indices, hide_flags, jacobians, total_uv_area, total_surf_area
+
     identity_j = (1.0, 0.0, 0.0, 1.0)
     has_matrix = matrix_world is not None
 
     for face in faces:
-        loops = face.loops
-        n = len(loops)
-        if n < 3:
+        tri_loops = face_tris.get(face.index)
+        if not tri_loops:
             continue
-        
+
         is_hidden = getattr(face, 'hide', False)
-        
-        if n <= 3:
-            uv_a, surf_a = _fan_decompose(loops, uv_layer, matrix_world, has_matrix, is_hidden, 
-                                          tris, world_tris, vert_indices, hide_flags, jacobians, identity_j, eval_verts)
-        else:
-            uv_a, surf_a = _earclip_decompose(loops, uv_layer, matrix_world, has_matrix, is_hidden, 
-                                              tris, world_tris, vert_indices, hide_flags, jacobians, identity_j, eval_verts)
-        
-        total_uv_area += uv_a
-        total_surf_area += surf_a
+        for l0, l1, l2 in tri_loops:
+            uv_a, surf_a = _emit_triangle(
+                l0, l1, l2, uv_layer, matrix_world, has_matrix, is_hidden,
+                tris, world_tris, vert_indices, hide_flags, jacobians, identity_j, eval_verts
+            )
+            total_uv_area += uv_a
+            total_surf_area += surf_a
 
     return tris, world_tris, vert_indices, hide_flags, jacobians, total_uv_area, total_surf_area
 
