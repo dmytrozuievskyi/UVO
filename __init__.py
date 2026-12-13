@@ -329,7 +329,7 @@ class UVOAddonPreferences(bpy.types.AddonPreferences):
             ('SOLID', "Solid", "Draw continuous solid lines"),
             ('OUTLINE', "Outline", "Draw seams as an outline under native edge colors"),
         ],
-        default='SOLID',
+        default='OUTLINE',
         description="Line style for UV seams",
     )
 
