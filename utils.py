@@ -90,3 +90,103 @@ def get_pixel_size(context) -> float:
         return max(1.0, float(context.preferences.system.pixel_size))
     except Exception:
         return 1.0
+
+
+def is_uv_boundary_edge(edge, uv_layer, uv_eps=1e-4) -> bool:
+    """Return True if a BMesh edge lies on a mesh boundary or UV split."""
+    if len(edge.link_faces) < 2:
+        return True
+    if len(edge.link_faces) != 2:
+        return False
+
+    f1, f2 = edge.link_faces[0], edge.link_faces[1]
+    l1 = l2 = None
+    for loop in f1.loops:
+        if loop.edge == edge:
+            l1 = loop
+            break
+    for loop in f2.loops:
+        if loop.edge == edge:
+            l2 = loop
+            break
+    if l1 is None or l2 is None:
+        return False
+
+    uv1a = l1[uv_layer].uv
+    uv1b = l1.link_loop_next[uv_layer].uv
+    uv2a = l2[uv_layer].uv
+    uv2b = l2.link_loop_next[uv_layer].uv
+
+    match = (
+        (abs(uv1a.x - uv2a.x) < uv_eps and abs(uv1a.y - uv2a.y) < uv_eps and
+         abs(uv1b.x - uv2b.x) < uv_eps and abs(uv1b.y - uv2b.y) < uv_eps) or
+        (abs(uv1a.x - uv2b.x) < uv_eps and abs(uv1a.y - uv2b.y) < uv_eps and
+         abs(uv1b.x - uv2a.x) < uv_eps and abs(uv1b.y - uv2a.y) < uv_eps)
+    )
+    return not match
+
+
+def _iter_areas(context=None):
+    """Yield every UI area across all open windows (or active screen)."""
+    try:
+        import bpy as _bpy
+        ctx = context if context is not None else _bpy.context
+        wm = getattr(ctx, 'window_manager', None)
+        if wm is not None:
+            for window in wm.windows:
+                for area in window.screen.areas:
+                    yield area
+        elif getattr(ctx, 'screen', None) is not None:
+            for area in ctx.screen.areas:
+                yield area
+    except Exception:
+        return
+
+
+def iter_spaces(space_type: str, context=None):
+    """Yield (area, space) pairs for every space matching `space_type`."""
+    try:
+        for area in _iter_areas(context):
+            if area.type != space_type:
+                continue
+            for space in area.spaces:
+                if space.type == space_type:
+                    yield area, space
+    except Exception:
+        return
+
+
+def tag_areas_redraw(area_types=None, context=None) -> None:
+    """Tag matching UI areas across all windows for redraw (`None` = all types)."""
+    if isinstance(area_types, str):
+        area_types = (area_types,)
+    try:
+        for area in _iter_areas(context):
+            if area_types is None or area.type in area_types:
+                area.tag_redraw()
+    except Exception:
+        pass
+
+
+def collect_depsgraph_mesh_updates(depsgraph, geometry_only=False):
+    """Collect mesh/object updates from a depsgraph; returns (geometry_changed, names)."""
+    import bpy as _bpy
+    geometry_changed = False
+    changed_names = set()
+    for u in depsgraph.updates:
+        if geometry_only and not u.is_updated_geometry:
+            continue
+        is_mesh = isinstance(u.id, _bpy.types.Mesh)
+        is_mesh_obj = isinstance(u.id, _bpy.types.Object) and u.id.type == 'MESH'
+        if not is_mesh and not is_mesh_obj:
+            continue
+        if u.is_updated_geometry:
+            geometry_changed = True
+        if is_mesh:
+            changed_names.add(u.id.name)
+        else:
+            if not geometry_only:
+                changed_names.add(u.id.name)
+            if u.id.data:
+                changed_names.add(u.id.data.name)
+    return geometry_changed, changed_names

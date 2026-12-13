@@ -1,4 +1,5 @@
 import bpy
+from . import utils
 
 
 def _sync_draw(context):
@@ -84,10 +85,7 @@ def update_padding_settings(self, context):
     props = context.scene.uv_id_props
     if props.show_padding and not props.is_muted:
         draw._rebuild_padding_batches(props)
-    if context.screen:
-        for area in context.screen.areas:
-            if area.type == 'IMAGE_EDITOR':
-                area.tag_redraw()
+    utils.tag_areas_redraw('IMAGE_EDITOR', context)
 
 
 _is_syncing_tex = False

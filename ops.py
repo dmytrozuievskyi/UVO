@@ -2,6 +2,7 @@ import bpy
 import math
 import bmesh
 from collections import defaultdict
+from . import utils
 
 
 class UV_OT_toggle_overlay(bpy.types.Operator):
@@ -282,39 +283,6 @@ class VIEW3D_OT_select_uv_seams(bpy.types.Operator):
         if not objects:
             return {'CANCELLED'}
             
-        def is_uv_seam(edge, uv_layer):
-            if len(edge.link_faces) < 2:
-                return True
-            if len(edge.link_faces) != 2:
-                return False
-                
-            f1, f2 = edge.link_faces[0], edge.link_faces[1]
-            l1 = l2 = None
-            for loop in f1.loops:
-                if loop.edge == edge:
-                    l1 = loop
-                    break
-            for loop in f2.loops:
-                if loop.edge == edge:
-                    l2 = loop
-                    break
-            if l1 is None or l2 is None:
-                return False
-                
-            uv1a = l1[uv_layer].uv
-            uv1b = l1.link_loop_next[uv_layer].uv
-            uv2a = l2[uv_layer].uv
-            uv2b = l2.link_loop_next[uv_layer].uv
-            
-            UV_EPS = 1e-4
-            match = (
-                (abs(uv1a.x - uv2a.x) < UV_EPS and abs(uv1a.y - uv2a.y) < UV_EPS and
-                 abs(uv1b.x - uv2b.x) < UV_EPS and abs(uv1b.y - uv2b.y) < UV_EPS) or
-                (abs(uv1a.x - uv2b.x) < UV_EPS and abs(uv1a.y - uv2b.y) < UV_EPS and
-                 abs(uv1b.x - uv2a.x) < UV_EPS and abs(uv1b.y - uv2a.y) < UV_EPS)
-            )
-            return not match
-            
         for obj in objects:
             if obj.type != 'MESH':
                 continue
@@ -330,20 +298,19 @@ class VIEW3D_OT_select_uv_seams(bpy.types.Operator):
             # If no edge is selected at all, default to selecting all seams
             target_is_seam = True
             if active_edge:
-                target_is_seam = is_uv_seam(active_edge, uv_layer)
+                target_is_seam = utils.is_uv_boundary_edge(active_edge, uv_layer)
             
             for edge in bm.edges:
                 if edge.hide:
                     continue
                 
-                edge_is_seam = is_uv_seam(edge, uv_layer)
+                edge_is_seam = utils.is_uv_boundary_edge(edge, uv_layer)
                 if edge_is_seam == target_is_seam:
                     edge.select = True
                     
             bmesh.update_edit_mesh(obj.data)
             
-        for area in context.screen.areas:
-            area.tag_redraw()
+        utils.tag_areas_redraw(context=context)
             
         return {'FINISHED'}
 

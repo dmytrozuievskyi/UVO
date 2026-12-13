@@ -165,12 +165,7 @@ def full_refresh(context):
     props = context.scene.uv_id_props
     if props.show_padding and not props.is_muted:
         _rebuild_padding_batches(props)
-    try:
-        for area in context.screen.areas:
-            if area.type == 'IMAGE_EDITOR':
-                area.tag_redraw()
-    except Exception:
-        pass
+    utils.tag_areas_redraw('IMAGE_EDITOR', context)
 
 
 def _get_shader():
@@ -612,14 +607,8 @@ def get_busy_frame():
 
 
 def _tag_redraw():
-    """Ask all IMAGE_EDITOR areas to repaint."""
-    try:
-        for window in bpy.context.window_manager.windows:
-            for area in window.screen.areas:
-                if area.type in {'IMAGE_EDITOR', 'VIEW_3D'}:
-                    area.tag_redraw()
-    except Exception:
-        pass
+    """Ask all IMAGE_EDITOR and VIEW_3D areas to repaint."""
+    utils.tag_areas_redraw({'IMAGE_EDITOR', 'VIEW_3D'})
 
 
 def _apply_worker_result(result):
@@ -1185,13 +1174,7 @@ def depsgraph_update_handler(scene, depsgraph):
         _classify_valid = False
         offscreen.mark_dirty()
         _cancel_debounce()
-        try:
-            for window in bpy.context.window_manager.windows:
-                for area in window.screen.areas:
-                    if area.type == 'IMAGE_EDITOR' or area.type == 'VIEW_3D':
-                        area.tag_redraw()
-        except Exception:
-            pass
+        utils.tag_areas_redraw({'IMAGE_EDITOR', 'VIEW_3D'})
         return
 
     # Empty cache in edit mode → just entered edit or enabled an overlay.
@@ -1206,17 +1189,7 @@ def depsgraph_update_handler(scene, depsgraph):
                 force_rebuild = True
                 break
                 
-    geometry_changed = False
-    _changed_mesh_data_names = set()
-    for u in depsgraph.updates:
-        if u.is_updated_geometry:
-            if isinstance(u.id, bpy.types.Mesh):
-                geometry_changed = True
-                _changed_mesh_data_names.add(u.id.name)
-            elif isinstance(u.id, bpy.types.Object) and u.id.type == 'MESH':
-                geometry_changed = True
-                if u.id.data:
-                    _changed_mesh_data_names.add(u.id.data.name)
+    geometry_changed, _changed_mesh_data_names = utils.collect_depsgraph_mesh_updates(depsgraph, geometry_only=True)
 
     if geometry_changed and stretch_3d_active:
         stretch.fast_update_3d_positions(bpy.context)

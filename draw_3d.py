@@ -24,20 +24,7 @@ def _depsgraph_update_handler_3d(scene, depsgraph):
         return
         
     # Check if this update needs extraction
-    changed_meshes = set()
-    geometry_changed = False
-    
-    for u in depsgraph.updates:
-        if isinstance(u.id, bpy.types.Mesh):
-            changed_meshes.add(u.id.name)
-            if u.is_updated_geometry:
-                geometry_changed = True
-        elif isinstance(u.id, bpy.types.Object) and u.id.type == 'MESH':
-            changed_meshes.add(u.id.name)
-            if u.id.data:
-                changed_meshes.add(u.id.data.name)
-            if u.is_updated_geometry:
-                geometry_changed = True
+    geometry_changed, changed_meshes = utils.collect_depsgraph_mesh_updates(depsgraph, geometry_only=False)
                 
     if not changed_meshes:
         return
@@ -132,31 +119,16 @@ def _restore_native_seams(space, state):
 
 def sync_native_seams_all(context):
     """Re-apply native seam mode across all active viewports (called on mode change)."""
-    for ptr, state in _viewport_states.items():
-        if not state.enabled:
-            continue
-        # Find the space by pointer
-        for window in context.window_manager.windows:
-            for area in window.screen.areas:
-                if area.type != 'VIEW_3D':
-                    continue
-                for space in area.spaces:
-                    if space.type == 'VIEW_3D' and space.as_pointer() == ptr:
-                        _apply_native_seam_mode(space, state, context)
+    for _, space in utils.iter_spaces('VIEW_3D', context):
+        state = _viewport_states.get(space.as_pointer())
+        if state and state.enabled:
+            _apply_native_seam_mode(space, state, context)
 
 def _cleanup_stale_viewports():
     """Remove viewport states for spaces that no longer exist."""
-    live_ptrs = set()
-    try:
-        for window in bpy.context.window_manager.windows:
-            for area in window.screen.areas:
-                if area.type == 'VIEW_3D':
-                    for space in area.spaces:
-                        if space.type == 'VIEW_3D':
-                            live_ptrs.add(space.as_pointer())
-    except Exception:
+    if not getattr(bpy.context, 'window_manager', None):
         return
-    
+    live_ptrs = {space.as_pointer() for _, space in utils.iter_spaces('VIEW_3D')}
     stale = [ptr for ptr in _viewport_states if ptr not in live_ptrs]
     for ptr in stale:
         del _viewport_states[ptr]
@@ -182,66 +154,19 @@ def _extract_3d_boundary_edges(obj, bm, uv_layer):
             active_edge = active_elem
             
     for edge in bm.edges:
-        if edge.hide:
+        if edge.hide or not utils.is_uv_boundary_edge(edge, uv_layer):
             continue
-            
-        if len(edge.link_faces) < 2:
-            # Mesh boundary edge -> always a UV boundary
-            co1 = mw @ edge.verts[0].co
-            co2 = mw @ edge.verts[1].co
-            if edge == active_edge:
-                coords = act_coords
-            elif edge.select:
-                coords = sel_coords
-            else:
-                coords = unsel_coords
-            coords.append(((co1.x, co1.y, co1.z), (co2.x, co2.y, co2.z)))
-            continue
-        
-        if len(edge.link_faces) != 2:
-            continue  # non-manifold with 3+ faces, skip
-        
-        f1, f2 = edge.link_faces[0], edge.link_faces[1]
-        
-        # Find the loops on this edge for each face
-        l1 = l2 = None
-        for loop in f1.loops:
-            if loop.edge == edge:
-                l1 = loop
-                break
-        for loop in f2.loops:
-            if loop.edge == edge:
-                l2 = loop
-                break
-        
-        if l1 is None or l2 is None:
-            continue
-        
-        # Compare UV coordinates on both sides of the edge
-        uv1a = l1[uv_layer].uv
-        uv1b = l1.link_loop_next[uv_layer].uv
-        uv2a = l2[uv_layer].uv
-        uv2b = l2.link_loop_next[uv_layer].uv
-        
-        UV_EPS = 1e-4
-        match = (
-            (abs(uv1a.x - uv2a.x) < UV_EPS and abs(uv1a.y - uv2a.y) < UV_EPS and
-             abs(uv1b.x - uv2b.x) < UV_EPS and abs(uv1b.y - uv2b.y) < UV_EPS) or
-            (abs(uv1a.x - uv2b.x) < UV_EPS and abs(uv1a.y - uv2b.y) < UV_EPS and
-             abs(uv1b.x - uv2a.x) < UV_EPS and abs(uv1b.y - uv2a.y) < UV_EPS)
-        )
-        
-        if not match:
-            co1 = mw @ edge.verts[0].co
-            co2 = mw @ edge.verts[1].co
-            if edge == active_edge:
-                coords = act_coords
-            elif edge.select:
-                coords = sel_coords
-            else:
-                coords = unsel_coords
-            coords.append(((co1.x, co1.y, co1.z), (co2.x, co2.y, co2.z)))
-    
+
+        co1 = mw @ edge.verts[0].co
+        co2 = mw @ edge.verts[1].co
+        if edge == active_edge:
+            coords = act_coords
+        elif edge.select:
+            coords = sel_coords
+        else:
+            coords = unsel_coords
+        coords.append(((co1.x, co1.y, co1.z), (co2.x, co2.y, co2.z)))
+
     return unsel_coords, sel_coords, act_coords
 
 _is_extracting = False
@@ -578,16 +503,12 @@ def any_viewport_active():
 
 def tag_3d_redraw():
     """Tag all 3D viewports with active overlay for redraw."""
-    try:
-        for window in bpy.context.window_manager.windows:
-            for area in window.screen.areas:
-                if area.type == 'VIEW_3D':
-                    for space in area.spaces:
-                        if space.type == 'VIEW_3D' and (is_active_in_space(space) or is_stretch_active_in_space(space)):
-                            area.tag_redraw()
-                            break
-    except Exception:
-        pass
+    tagged = set()
+    for area, space in utils.iter_spaces('VIEW_3D'):
+        ptr = area.as_pointer()
+        if ptr not in tagged and (is_active_in_space(space) or is_stretch_active_in_space(space)):
+            area.tag_redraw()
+            tagged.add(ptr)
 
 def register():
     global _draw_handler_3d
@@ -616,18 +537,8 @@ def unregister():
 
 def _restore_all_native_seams():
     """On addon disable/unregister, restore ALL saved native seam states."""
-    try:
-        for window in bpy.context.window_manager.windows:
-            for area in window.screen.areas:
-                if area.type != 'VIEW_3D':
-                    continue
-                for space in area.spaces:
-                    if space.type != 'VIEW_3D':
-                        continue
-                    ptr = space.as_pointer()
-                    state = _viewport_states.get(ptr)
-                    if state and state.native_seams_saved:
-                        space.overlay.show_edge_seams = state.native_seams_original
-                        state.native_seams_saved = False
-    except Exception:
-        pass
+    for _, space in utils.iter_spaces('VIEW_3D'):
+        state = _viewport_states.get(space.as_pointer())
+        if state and state.native_seams_saved:
+            space.overlay.show_edge_seams = state.native_seams_original
+            state.native_seams_saved = False
