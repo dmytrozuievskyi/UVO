@@ -359,6 +359,7 @@ def register():
         icons_dir = os.path.join(os.path.dirname(__file__), "icons")
         pcoll.load("uv_overlay_on",  os.path.join(icons_dir, "uv_overlay_on.png"),  'IMAGE')
         pcoll.load("uv_overlay_off", os.path.join(icons_dir, "uv_overlay_off.png"), 'IMAGE')
+        pcoll.load("warning",        os.path.join(icons_dir, "warning.png"),        'IMAGE')
         for i in range(12):
             name = f"clock_frame_{i:02d}"
             pcoll.load(name, os.path.join(icons_dir, f"{name}.png"), 'IMAGE')
@@ -369,6 +370,8 @@ def register():
             _ = pcoll["uv_overlay_on"].icon_id
             _ = pcoll["uv_overlay_off"].image_size
             _ = pcoll["uv_overlay_off"].icon_id
+            _ = pcoll["warning"].image_size
+            _ = pcoll["warning"].icon_id
             for i in range(12):
                 icon = pcoll[f"clock_frame_{i:02d}"]
                 _ = icon.image_size

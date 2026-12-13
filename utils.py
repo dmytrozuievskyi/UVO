@@ -240,3 +240,21 @@ def get_eval_verts_if_matching(obj, bm_vert_count, bm_face_count=None, depsgraph
         return arr.reshape(-1, 3), False
     except Exception:
         return None, False
+
+
+def get_edit_modifier_cage_state(obj) -> tuple[bool, bool]:
+    """Inspect active Edit Mode modifiers on `obj`.
+
+    Returns ``(any_on_cage, all_on_cage)`` across modifiers with both
+    ``show_viewport`` and ``show_in_editmode`` enabled. When there are no
+    active Edit Mode modifiers, returns ``(False, False)``.
+    """
+    active_mods = [
+        m for m in obj.modifiers
+        if getattr(m, 'show_viewport', True) and getattr(m, 'show_in_editmode', False)
+    ]
+    if not active_mods:
+        return False, False
+    any_cage = any(getattr(m, 'show_on_cage', False) for m in active_mods)
+    all_cage = all(getattr(m, 'show_on_cage', False) for m in active_mods)
+    return any_cage, all_cage

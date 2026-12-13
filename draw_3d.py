@@ -94,6 +94,16 @@ def any_viewport_stretch_active():
     """True if ANY 3D viewport has the stretch overlay enabled."""
     return any(s.stretch_enabled for s in _viewport_states.values())
 
+
+def has_hidden_seams(obj_names=None) -> bool:
+    """Return True if any active 3D seam object is hidden due to incompatible cage modifiers."""
+    if obj_names is None:
+        return any(c.get('seams_hidden', False) for c in _seam_cache.values())
+    return any(
+        _seam_cache.get(name, {}).get('seams_hidden', False)
+        for name in obj_names
+    )
+
 def _apply_native_seam_mode(space, state, context):
     """Apply OVERLAY or OVERRIDE mode to native seams for this viewport."""
     props = context.scene.uv_3d_seam_props
@@ -207,18 +217,37 @@ def _safe_update_seam_data(context, reason="unknown", changed_meshes=None):
                 uv_layer = bm_copy.loops.layers.uv.verify()
                 bm_copy.edges.ensure_lookup_table()
                 bm_copy.verts.index_update()
-                eval_verts, _ = utils.get_eval_verts_if_matching(
+                eval_verts, topo_modified = utils.get_eval_verts_if_matching(
                     obj, len(bm_copy.verts), len(bm_copy.faces)
                 )
-                
+                any_cage, all_cage = utils.get_edit_modifier_cage_state(obj)
+                if not any_cage:
+                    # Edit wireframe is on the unmodified base cage (v.co).
+                    seam_eval_verts = None
+                    seams_hidden = False
+                elif not topo_modified and all_cage:
+                    # Pure deform modifier(s) with On Cage active: edit wireframe matches eval_verts.
+                    seam_eval_verts = eval_verts
+                    seams_hidden = False
+                else:
+                    # Topology-changing modifier with On Cage active, or partial-cage stack.
+                    seam_eval_verts = None
+                    seams_hidden = True
+
                 t_extract_start = time.perf_counter()
-                unsel, sel, act = _extract_3d_boundary_edges(obj, bm_copy, uv_layer, eval_verts)
+                if seams_hidden:
+                    unsel, sel, act = [], [], []
+                else:
+                    unsel, sel, act = _extract_3d_boundary_edges(
+                        obj, bm_copy, uv_layer, seam_eval_verts
+                    )
                 t_extract_end = time.perf_counter()
                 
                 segs = (len(unsel) + len(sel) + len(act)) // 2
                 total_segments += segs
                 
                 cache = _seam_cache.setdefault(obj.name, {})
+                cache['seams_hidden'] = seams_hidden
                 cache['seam_3d_coords_unsel'] = unsel
                 cache['seam_3d_coords_sel'] = sel
                 cache['seam_3d_coords_act'] = act
@@ -344,6 +373,8 @@ def draw_callback_3d():
             shader.uniform_float("depth_bias_multiplier", depth_mult)
 
             for name, cache in _seam_cache.items():
+                if cache.get('seams_hidden'):
+                    continue
                 coords = cache.get(cache_key)
                 if not coords:
                     continue

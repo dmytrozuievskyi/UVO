@@ -315,6 +315,16 @@ def set_3d_topo_modified(obj_name, topo_modified):
         _stretch_3d_cache[obj_name]['topo_modified'] = topo_modified
 
 
+def has_topo_modified_3d(obj_names=None) -> bool:
+    """Return True if any active 3D stretch object is hidden due to topology-changing modifiers."""
+    if obj_names is None:
+        return any(c.get('topo_modified', False) for c in _stretch_3d_cache.values())
+    return any(
+        _stretch_3d_cache.get(name, {}).get('topo_modified', False)
+        for name in obj_names
+    )
+
+
 def _rebuild_3d_cache(results, obj_cache):
     """Build per-object 3D overlay data, filtering hidden faces."""
     global _stretch_3d_cache

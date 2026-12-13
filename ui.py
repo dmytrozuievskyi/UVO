@@ -41,6 +41,46 @@ def _has_tex_mismatch(context) -> bool:
     )
 
 
+def _get_2d_warnings(context) -> list[str]:
+    """Return active warning messages for the 2D UV overlay."""
+    if context.mode != 'EDIT_MESH':
+        return []
+    props = context.scene.uv_id_props
+    warnings = []
+    if (props.show_stretch or props.show_padding) and _has_tex_mismatch(context):
+        warnings.append("Objects have different texture settings")
+    return warnings
+
+
+def _get_3d_warnings(context) -> list[str]:
+    """Return active warning messages for the 3D overlay."""
+    if context.mode != 'EDIT_MESH':
+        return []
+    props = context.scene.uv_3d_seam_props
+    space = context.space_data
+    active = not props.is_muted
+
+    from . import draw_3d, stretch
+    vp_enabled = draw_3d.is_active_in_space(space)
+    stretch_vp_enabled = draw_3d.is_stretch_active_in_space(space)
+
+    warnings = []
+    if stretch_vp_enabled and _has_tex_mismatch(context):
+        warnings.append("Objects have different texture settings")
+
+    if active and (stretch_vp_enabled or vp_enabled):
+        edit_names = [
+            o.name for o in (getattr(context, 'objects_in_mode', None) or ())
+            if o.type == 'MESH'
+        ]
+        stretch_hidden = stretch_vp_enabled and stretch.has_topo_modified_3d(edit_names)
+        seams_hidden = vp_enabled and draw_3d.has_hidden_seams(edit_names)
+        if stretch_hidden or seams_hidden:
+            warnings.append("Overlay hidden by active modifiers")
+
+    return warnings
+
+
 def _draw_warnings(layout, messages):
     """Draw warning rows at the bottom of a panel under a single separator."""
     if not messages:
@@ -52,7 +92,7 @@ def _draw_warnings(layout, messages):
         warn.label(text=msg, icon='ERROR')
 
 
-def _draw_header_mute_popover(layout, native_on, is_active, operator_id, popover_panel, add_spacer=False):
+def _draw_header_mute_popover(layout, native_on, is_active, operator_id, popover_panel, add_spacer=False, has_warning=False):
     pkg   = sys.modules.get(__package__)
     pcoll = pkg.preview_collections.get("main") if pkg else None
 
@@ -69,6 +109,8 @@ def _draw_header_mute_popover(layout, native_on, is_active, operator_id, popover
             if draw.is_worker_busy():
                 frame = draw.get_busy_frame() % 12
                 icon_id = pcoll[f"clock_frame_{frame:02d}"].icon_id
+            elif has_warning and "warning" in pcoll:
+                icon_id = pcoll["warning"].icon_id
             else:
                 icon_id = pcoll["uv_overlay_on"].icon_id
         else:
@@ -84,7 +126,7 @@ def _draw_header_mute_popover(layout, native_on, is_active, operator_id, popover
         btn.operator(
             operator_id,
             text="",
-            icon='GROUP_UVS',
+            icon='ERROR' if (is_active and has_warning) else 'GROUP_UVS',
             depress=is_active,
         )
 
@@ -174,10 +216,7 @@ class IMAGE_PT_uv_id_overlay(bpy.types.Panel):
         split_str.prop(props, "stretch_mode", text="")
         split_str.prop(props, "stretch_opacity", text="", slider=True)
 
-        warnings = []
-        if (props.show_stretch or props.show_padding) and _has_tex_mismatch(context):
-            warnings.append("Objects have different texture settings")
-        _draw_warnings(layout, warnings)
+        _draw_warnings(layout, _get_2d_warnings(context))
 
 
 def draw_header_button(self, context):
@@ -191,7 +230,8 @@ def draw_header_button(self, context):
 
     _draw_header_mute_popover(
         self.layout, native_on, is_active,
-        "uv.toggle_overlay", "IMAGE_PT_uv_id_overlay", add_spacer=True
+        "uv.toggle_overlay", "IMAGE_PT_uv_id_overlay", add_spacer=True,
+        has_warning=is_active and bool(_get_2d_warnings(context)),
     )
 
 
@@ -266,22 +306,7 @@ class VIEW3D_PT_uv_seams_overlay(bpy.types.Panel):
         split_seam.prop(props, "seams_3d_mode", text="")
         split_seam.prop(prefs, "seams_3d_opacity", text="", slider=True)
         
-        warnings = []
-        if stretch_vp_enabled and _has_tex_mismatch(context):
-            warnings.append("Objects have different texture settings")
-
-        if (vp_enabled or stretch_vp_enabled) and active:
-            has_mod = any(
-                getattr(mod, 'show_viewport', True)
-                and (getattr(mod, 'show_in_editmode', False) or getattr(mod, 'show_on_cage', False))
-                for obj in context.objects_in_mode
-                if obj.type == 'MESH'
-                for mod in obj.modifiers
-            )
-            if has_mod:
-                warnings.append("Active modifiers may misalign overlay")
-
-        _draw_warnings(layout, warnings)
+        _draw_warnings(layout, _get_3d_warnings(context))
 
 
 def draw_3d_header_button(self, context):
@@ -294,7 +319,8 @@ def draw_3d_header_button(self, context):
 
     _draw_header_mute_popover(
         self.layout, native_on, is_active,
-        "view3d.toggle_uvo_3d_mute", "VIEW3D_PT_uv_seams_overlay", add_spacer=False
+        "view3d.toggle_uvo_3d_mute", "VIEW3D_PT_uv_seams_overlay", add_spacer=False,
+        has_warning=is_active and bool(_get_3d_warnings(context)),
     )
 
 
