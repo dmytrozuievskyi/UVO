@@ -687,7 +687,6 @@ def _rebuild_hatch_from_cache(props):
     """Rebuild hatch/checker GPU batches from classify caches (no re-classification)."""
     global _inter_island_tris, _inter_gray, _inter_threshold, _classify_valid
 
-    shader   = _get_shader()
     opacity  = props.intersect_opacity
     tiled    = (props.intersect_uv_mode == 'TILED')
 
@@ -968,87 +967,14 @@ def _rebuild_id_opacity(props):
 
 
 def _rebuild_intersect_opacity(props):
-    """Rebuild hatch/checker batches with new opacity (no re-classification)."""
-    if not _obj_cache:
-        return
-
-    opacity     = props.intersect_opacity
-    checker_col = (1.0, 1.0, 1.0, opacity)
-
-
-    all_islands_flat = [
-        isle
-        for cache in _obj_cache.values()
-        if cache.get('islands')
-        for isle in cache['islands']
-    ]
-
-    obj_names    = list(_obj_cache.keys())
-    base_indices = {}
-    idx = 0
-    for name, cache in _obj_cache.items():
-        base_indices[name] = idx
-        idx += len(cache.get('islands') or [])
-
-
-    global_inter = set()
-    global_stack = set()
-
-    for name in obj_names:
-        entry = _isect_self_cache.get(name)
-        if not entry:
-            continue
-        base = base_indices[name]
-        for li in entry.get('inter_idx', ()):
-            global_inter.add(base + li)
-        for li in entry.get('stack_idx', ()):
-            global_stack.add(base + li)
-
-    for pair_key, entry in _isect_cross_cache.items():
-        na, nb = pair_key
-        if na not in base_indices or nb not in base_indices:
-            continue
-        base_a = base_indices[na]
-        base_b = base_indices[nb]
-        for li in entry.get('inter_a', ()):
-            global_inter.add(base_a + li)
-        for li in entry.get('inter_b', ()):
-            global_inter.add(base_b + li)
-        for li in entry.get('stack_a', ()):
-            global_stack.add(base_a + li)
-        for li in entry.get('stack_b', ()):
-            global_stack.add(base_b + li)
-
-    hatch_coords,   hatch_colors   = [], []
-    checker_coords, checker_colors = [], []
-
-    for fi, isle in enumerate(all_islands_flat):
-        key = isle.uv_key
-        if fi in global_inter:
-            r, g, b, _ = isle.color
-            hc   = (r, g, b, opacity)
-            segs = _hatch_seg_cache.get(key) if key else None
-            if segs is None:
-                segs = intersect.generate_hatch(isle.tris)
-                if key:
-                    _hatch_seg_cache[key] = segs
-            for p1, p2 in segs:
-                hatch_coords.extend(((p1[0], p1[1], 0.0), (p2[0], p2[1], 0.0)))
-                hatch_colors.extend((hc, hc))
-        if fi in global_stack:
-            cross = _cross_hatch_seg_cache.get(key) if key else None
-            if cross is None:
-                cross = intersect.generate_cross_hatch(isle.tris)
-                if key:
-                    _cross_hatch_seg_cache[key] = cross
-            for p1, p2 in cross:
-                checker_coords.extend(((p1[0], p1[1], 0.0), (p2[0], p2[1], 0.0)))
-                checker_colors.extend((checker_col, checker_col))
-
-    _intersect_raw['hatch']   = (hatch_coords, hatch_colors) if hatch_coords else None
-    _intersect_raw['checker'] = (checker_coords, checker_colors) if checker_coords else None
-    _intersect_batches['hatch']   = None
-    _intersect_batches['checker'] = None
+    """Swap alpha in cached hatch/checker geometry — no reclassification."""
+    opacity = props.intersect_opacity
+    for key in ('hatch', 'checker'):
+        raw = _intersect_raw.get(key)
+        if raw:
+            coords, colors = raw
+            _intersect_raw[key] = (coords, [(r, g, b, opacity) for r, g, b, _ in colors])
+        _intersect_batches[key] = None
 
 def _rebuild_padding_batches(props):
     padding.rebuild(props, _obj_cache)
