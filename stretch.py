@@ -190,19 +190,82 @@ def compute_warped_uvs(isle, vert_M_sum, vert_area_sum, scale):
     return w_dict
 
 
+def compute_island_stretch(isle, tex_w, tex_h, target_texel):
+    """Compute stretch data for a single island.
+
+    Returns (coords, warped_uvs, checker_colors, heatmap_colors).
+    """
+    scale, scale_u, scale_v = compute_scale_factors(isle, tex_w, tex_h, target_texel)
+    vert_M_sum, vert_area_sum = compute_vertex_jacobians(isle)
+
+    checker_colors = {}
+    heatmap_colors = {}
+    for key, area in vert_area_sum.items():
+        if area > 1e-8:
+            M_avg = [m / area for m in vert_M_sum[key]]
+        else:
+            M_avg = [1.0, 0.0, 0.0, 1.0]
+
+        area_err, angle_err = compute_stretch_metrics(M_avg, scale_u, scale_v)
+        checker_colors[key] = error_to_color(area_err, angle_err, 'checker')
+        heatmap_colors[key] = error_to_color(area_err, angle_err, 'heatmap')
+
+    w_dict = compute_warped_uvs(isle, vert_M_sum, vert_area_sum, scale)
+
+    coords = []
+    warped_uvs = []
+    checker_list = []
+    heatmap_list = []
+
+    for tri in isle.tris:
+        for u, v in tri:
+            key = (round(u, 5), round(v, 5))
+            coords.append((u, v, 0.0))
+            warped_uvs.append(w_dict.get(key, (u, v)))
+            checker_list.append(checker_colors.get(key, COL_GRAY))
+            heatmap_list.append(heatmap_colors.get(key, COL_GRAY))
+
+    return coords, warped_uvs, checker_list, heatmap_list
+
+
 _geo_batch = None
 _heatmap_batch = None
 _stretch_3d_cache = {}
 
 
 def rebuild(props, obj_cache, context):
-    """Rebuild the geometry batches from current island data."""
-    from . import stretch_checker
-    from . import stretch_heatmap
-    
-    global _geo_batch, _heatmap_batch
-    _geo_batch = stretch_checker.build_geometry_batch(obj_cache, props)
-    _heatmap_batch = stretch_heatmap.build_geometry_batch(obj_cache, props)
+    """Synchronous fallback: compute island stretch and rebuild 2D/3D caches."""
+    results = {}
+    for obj_name, cache in obj_cache.items():
+        islands = cache.get('islands')
+        if not islands:
+            continue
+
+        tex_w = cache.get('tex_w', 1024.0)
+        tex_h = cache.get('tex_h', 1024.0)
+        target_texel = cache.get('target_texel', 0.0)
+
+        coords = []
+        warped_uvs = []
+        checker_colors = []
+        heatmap_colors = []
+        for isle in islands:
+            co, wuv, chk, hm = compute_island_stretch(
+                isle, tex_w, tex_h, target_texel
+            )
+            coords.extend(co)
+            warped_uvs.extend(wuv)
+            checker_colors.extend(chk)
+            heatmap_colors.extend(hm)
+
+        results[obj_name] = {
+            'coords': coords,
+            'warped_uvs': warped_uvs,
+            'checker_colors': checker_colors,
+            'heatmap_colors': heatmap_colors,
+        }
+
+    rebuild_from_worker_data(results, obj_cache, context)
 
 
 def clear_stale(active_names):

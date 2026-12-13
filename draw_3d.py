@@ -5,6 +5,7 @@ import gpu
 from bpy.app.handlers import persistent
 from gpu_extras.batch import batch_for_shader
 from mathutils import Color
+from . import stretch
 from . import utils
 
 # Module-level state
@@ -66,18 +67,14 @@ def toggle_stretch_viewport(context):
     """Toggle the 3D stretch overlay for the current viewport only."""
     space = context.space_data
     if space is None or space.type != 'VIEW_3D':
-        return
-    
+        return False
+
     ptr = space.as_pointer()
     state = _viewport_states.setdefault(ptr, ViewportState())
     state.stretch_enabled = not state.stretch_enabled
-    
+
     context.area.tag_redraw()
-    
-    # Ensure update is triggered
-    from . import draw
-    if state.stretch_enabled:
-        draw.update_batches_safe(context)
+    return state.stretch_enabled
 
 def is_active_in_space(space):
     """Check if the seam overlay is enabled in the given SpaceView3D."""
@@ -272,7 +269,6 @@ def draw_callback_3d():
             gpu.state.depth_mask_set(False)
             gpu.state.blend_set('ALPHA')
             gpu.state.face_culling_set('NONE')
-            from . import stretch
             stretch.draw_3d(props_3d, context)
         except Exception as e:
             utils.log_error("draw_3d stretch", e)

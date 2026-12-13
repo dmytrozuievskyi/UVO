@@ -12,6 +12,7 @@ from . import intersect
 from . import offscreen
 from . import padding
 from . import stretch
+from . import draw_3d
 import sys
 
 draw_handler   = None
@@ -91,7 +92,6 @@ def sync_object_tex_settings(scene, include_texel=True):
 def clear_2d_caches(context, clear_obj_cache=True):
     """Clear 2D overlay batches, preserving _obj_cache and worker polling if 3D stretch is active."""
     global _classify_valid
-    from . import draw_3d
     props_3d = getattr(context.scene, 'uv_3d_seam_props', None)
     stretch_3d_active = bool(props_3d and not props_3d.is_muted and draw_3d.any_viewport_stretch_active())
 
@@ -115,7 +115,6 @@ def rebuild_stretch(context):
     global _stretch_params_dirty, _pending_dispatch
     props = context.scene.uv_id_props
     props_3d = context.scene.uv_3d_seam_props
-    from . import draw_3d
 
     stretch_2d_active = props.show_stretch and not props.is_muted
     stretch_3d_active = draw_3d.any_viewport_stretch_active() and not props_3d.is_muted
@@ -461,7 +460,6 @@ def _dispatch_worker_job(props, do_classify=None, do_stretch=None):
     if do_classify is None:
         do_classify = props.show_intersect and not props.is_muted
     if do_stretch is None:
-        from . import draw_3d
         props_3d = bpy.context.scene.uv_3d_seam_props
         stretch_3d_active = draw_3d.any_viewport_stretch_active() and not props_3d.is_muted
         do_stretch  = (props.show_stretch and not props.is_muted) or stretch_3d_active
@@ -986,7 +984,6 @@ def update_batches_safe(context):
         any_changed  = False
         active_names = set()
 
-        from . import draw_3d
         stretch_3d_active = draw_3d.any_viewport_stretch_active() and not props_3d.is_muted
 
         edit_objs = sorted(
@@ -1150,7 +1147,6 @@ def depsgraph_update_handler(scene, depsgraph):
     prop_3d = getattr(scene, "uv_3d_seam_props", None)
     
     uv_active = prop and not prop.is_muted and (prop.show_uv_id or prop.show_intersect or prop.show_padding or prop.show_stretch)
-    from . import draw_3d
     stretch_3d_active = prop_3d and not prop_3d.is_muted and draw_3d.any_viewport_stretch_active()
     
     if not uv_active and not stretch_3d_active:

@@ -298,7 +298,7 @@ def _run_stretch(objects, job_id):
                     }
                 else:
                     total_computed += 1
-                    co, wuv, chk, hm = _stretch_compute_island(isle, tex_w, tex_h, target_tx)
+                    co, wuv, chk, hm = stretch.compute_island_stretch(isle, tex_w, tex_h, target_tx)
                     r = {'coords': co, 'warped_uvs': wuv,
                          'checker_colors': chk, 'heatmap_colors': hm}
                     
@@ -308,7 +308,7 @@ def _run_stretch(objects, job_id):
                     }
             else:
                 total_computed += 1
-                co, wuv, chk, hm = _stretch_compute_island(isle, tex_w, tex_h, target_tx)
+                co, wuv, chk, hm = stretch.compute_island_stretch(isle, tex_w, tex_h, target_tx)
                 r = {'coords': co, 'warped_uvs': wuv,
                      'checker_colors': chk, 'heatmap_colors': hm}
                 
@@ -422,43 +422,6 @@ def _process_job(job):
         return _handle_compute(job)
 
     return {'id': job.get('id'), 'type': 'error', 'msg': f'unknown: {job_type!r}'}
-
-
-def _stretch_compute_island(isle, tex_w, tex_h, target_texel):
-    """Compute stretch data for a single island. Returns (coords, warped_uvs, heat_colors_checker, heat_colors_heatmap)."""
-    scale, scale_u, scale_v = stretch.compute_scale_factors(isle, tex_w, tex_h, target_texel)
-
-    vert_M_sum, vert_area_sum = stretch.compute_vertex_jacobians(isle)
-
-    checker_colors = {}
-    heatmap_colors = {}
-    for key, area in vert_area_sum.items():
-        if area > 1e-8:
-            M_avg = [m / area for m in vert_M_sum[key]]
-        else:
-            M_avg = [1.0, 0.0, 0.0, 1.0]
-        
-        area_err, angle_err = stretch.compute_stretch_metrics(M_avg, scale_u, scale_v)
-        checker_colors[key] = stretch.error_to_color(area_err, angle_err, 'checker')
-        heatmap_colors[key] = stretch.error_to_color(area_err, angle_err, 'heatmap')
-
-    w_dict = stretch.compute_warped_uvs(isle, vert_M_sum, vert_area_sum, scale)
-
-    coords = []
-    warped_uvs = []
-    checker_list = []
-    heatmap_list = []
-    gray = stretch.COL_GRAY
-
-    for tri in isle.tris:
-        for u, v in tri:
-            key = (round(u, 5), round(v, 5))
-            coords.append((u, v, 0.0))
-            warped_uvs.append(w_dict.get(key, (u, v)))
-            checker_list.append(checker_colors.get(key, gray))
-            heatmap_list.append(heatmap_colors.get(key, gray))
-
-    return coords, warped_uvs, checker_list, heatmap_list
 
 
 def main_loop(argv):

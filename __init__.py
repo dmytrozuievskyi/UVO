@@ -256,11 +256,11 @@ if "bpy" in locals():
     importlib.reload(stretch_3d_checker)
     importlib.reload(stretch_3d_heatmap)
     importlib.reload(stretch)
+    importlib.reload(draw_3d)
+    importlib.reload(draw)
     importlib.reload(props)
     importlib.reload(ops)
-    importlib.reload(draw)
     importlib.reload(ui)
-    importlib.reload(draw_3d)
 else:
     from . import utils
     from . import offscreen
@@ -271,11 +271,11 @@ else:
     from . import stretch_3d_checker
     from . import stretch_3d_heatmap
     from . import stretch
+    from . import draw_3d
+    from . import draw
     from . import props
     from . import ops
-    from . import draw
     from . import ui
-    from . import draw_3d
 
 import bpy
 import bpy.utils.previews

@@ -24,7 +24,10 @@ _shader = None
 
 def _get_shader():
     global _shader
-    if _shader is None:
+    if _shader is not None:
+        return _shader
+
+    try:
         info = gpu.types.GPUShaderCreateInfo()
         info.push_constant('MAT4',  "ModelViewProjectionMatrix")
         info.push_constant('FLOAT', "opacity")
@@ -38,64 +41,16 @@ def _get_shader():
         info.vertex_source(_VERT_SRC)
         info.fragment_source(_FRAG_SRC)
         _shader = gpu.shader.create_from_info(info)
+    except Exception as e:
+        utils.log_error("stretch_heatmap_shader", e)
+        _shader = None
+
     return _shader
 
 
 def clear():
     global _shader
     _shader = None
-
-
-def build_geometry_batch(obj_cache, props):
-    try:
-        shader = _get_shader()
-        if shader is None:
-            print("[UVO] Heatmap shader failed to compile.")
-            return None
-
-        coords = []
-        colors = []
-
-
-        for cache in obj_cache.values():
-            islands = cache.get('islands')
-            if not islands:
-                continue
-
-            tex_w = cache.get('tex_w', 1024.0)
-            tex_h = cache.get('tex_h', 1024.0)
-            target_texel = cache.get('target_texel', 0.0)
-
-            for isle in islands:
-                scale, scale_u, scale_v = stretch.compute_scale_factors(isle, tex_w, tex_h, target_texel)
-
-                vert_M_sum, vert_area_sum = stretch.compute_vertex_jacobians(isle)
-
-                heat_colors = {}
-                for key, area in vert_area_sum.items():
-                    if area > 1e-8:
-                        M_avg = [m / area for m in vert_M_sum[key]]
-                    else:
-                        M_avg = [1.0, 0.0, 0.0, 1.0]
-
-                    area_err, angle_err = stretch.compute_stretch_metrics(M_avg, scale_u, scale_v)
-                    heat_colors[key] = stretch.error_to_color(area_err, angle_err, 'heatmap')
-
-
-                for tri in isle.tris:
-                    for u, v in tri:
-                        key = (round(u, 5), round(v, 5))
-                        coords.append((u, v, 0.0))
-                        colors.append(heat_colors.get(key, stretch.COL_GRAY))
-
-        if not coords:
-            return False
-
-        return batch_for_shader(shader, 'TRIS', {"pos": coords, "color": colors})
-
-    except Exception as e:
-        utils.log_error("stretch_heatmap_build", e)
-        return None
 
 
 def draw(batch, opacity, transparent_gray=False):

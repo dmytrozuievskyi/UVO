@@ -251,7 +251,9 @@ class VIEW3D_OT_toggle_uv_stretch_overlay(bpy.types.Operator):
     
     def execute(self, context):
         from . import draw_3d
-        draw_3d.toggle_stretch_viewport(context)
+        if draw_3d.toggle_stretch_viewport(context):
+            from . import draw
+            draw.update_batches_safe(context)
         return {'FINISHED'}
 
 
