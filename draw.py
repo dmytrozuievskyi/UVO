@@ -830,7 +830,8 @@ def _build_offscreen_tris(all_islands_flat, global_inter, global_inter_pairs,
                 inter_tris_raw.append(isle.tris)
                 inter_tris_raw.append(isle.tris)
                 n_unique += 1
-                painted_crossing.add(fi)
+                if _island_in_tile0(isle):
+                    painted_crossing.add(fi)
 
         for fi_a, fi_b in global_inter_pairs:
             if fi_a in painted_crossing or fi_b in painted_crossing:
