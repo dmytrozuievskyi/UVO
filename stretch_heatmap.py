@@ -1,6 +1,5 @@
 from . import utils
 import gpu
-import math
 from gpu_extras.batch import batch_for_shader
 from . import stretch
 

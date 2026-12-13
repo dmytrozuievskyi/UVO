@@ -576,23 +576,6 @@ def any_viewport_active():
     """Return True if any viewport has the seams overlay enabled."""
     return any(s.enabled for s in _viewport_states.values())
 
-def invalidate_3d_boundaries():
-    """Clear cached 3D boundary data for all objects (forces re-extraction)."""
-    for cache in _seam_cache.values():
-        cache['seam_3d_coords_unsel'] = None
-        cache['seam_3d_coords_sel'] = None
-        cache['seam_3d_coords_act'] = None
-        cache['seam_3d_batch_unsel'] = None
-        cache['seam_3d_batch_sel'] = None
-        cache['seam_3d_batch_act'] = None
-
-def invalidate_3d_batches():
-    """Clear only GPU batch objects (keeps coord data). Forces batch rebuild on next draw."""
-    for cache in _seam_cache.values():
-        cache['seam_3d_batch_unsel'] = None
-        cache['seam_3d_batch_sel'] = None
-        cache['seam_3d_batch_act'] = None
-
 def tag_3d_redraw():
     """Tag all 3D viewports with active overlay for redraw."""
     try:

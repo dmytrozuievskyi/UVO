@@ -1,5 +1,4 @@
 from . import utils
-import bpy
 import gpu
 from gpu_extras.batch import batch_for_shader
 
