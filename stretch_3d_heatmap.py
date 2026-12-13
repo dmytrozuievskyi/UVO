@@ -64,6 +64,8 @@ def draw(stretch_3d_cache, opacity, context):
         shader.uniform_float("ProjectionMatrix", base_proj)
 
         for obj_name, cache in stretch_3d_cache.items():
+            if cache.get('topo_modified'):
+                continue
             if cache.get('batch') is None:
                 if not cache.get('world_coords') or not cache.get('heatmap_colors'):
                     continue

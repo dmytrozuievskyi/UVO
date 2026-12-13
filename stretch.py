@@ -1,6 +1,7 @@
 import math
 import bpy
 import numpy
+from . import utils
 
 COL_BLUE = (0.0, 0.0, 1.0, 1.0)
 COL_GRAY = (0.214, 0.214, 0.214, 0.0)
@@ -308,6 +309,12 @@ def rebuild_from_worker_data(results, obj_cache, context):
 
     _rebuild_3d_cache(results, obj_cache)
 
+def set_3d_topo_modified(obj_name, topo_modified):
+    """Update cached topology-modified flag so 3D stretch hides/restores cleanly."""
+    if obj_name in _stretch_3d_cache:
+        _stretch_3d_cache[obj_name]['topo_modified'] = topo_modified
+
+
 def _rebuild_3d_cache(results, obj_cache):
     """Build per-object 3D overlay data, filtering hidden faces."""
     global _stretch_3d_cache
@@ -359,6 +366,9 @@ def _rebuild_3d_cache(results, obj_cache):
             'world_coords': world_coords,
             'uv_coords': uv_coords,
             'vert_indices': vert_indices,
+            'vert_count': cache.get('vert_count'),
+            'face_count': cache.get('face_count'),
+            'topo_modified': cache.get('topo_modified', False),
             'heatmap_colors': heatmap_colors,
             'checker_colors': checker_colors,
             'total_uv_area': total_uv_area,
@@ -374,19 +384,33 @@ def fast_update_3d_positions(context):
     
     depsgraph = context.evaluated_depsgraph_get()
     for obj_name, cache in _stretch_3d_cache.items():
+        if cache.get('topo_modified'):
+            continue
         if not cache.get('vert_indices') or not cache.get('world_coords'): continue
         
         obj = bpy.data.objects.get(obj_name)
         if not obj: continue
-        
+
         eval_obj = obj.evaluated_get(depsgraph)
         mesh = eval_obj.data
-        if not mesh.vertices: continue
-        
-        try:
+        vert_count = cache.get('vert_count')
+
+        if vert_count is None:
+            if not mesh.vertices:
+                continue
             verts = numpy.empty((len(mesh.vertices), 3), dtype=numpy.float32)
             mesh.vertices.foreach_get('co', verts.ravel())
-            
+        else:
+            verts, topo_changed = utils.get_eval_verts_if_matching(
+                obj, vert_count, cache.get('face_count'), depsgraph=depsgraph
+            )
+            if topo_changed:
+                cache['topo_modified'] = True
+                continue
+            if verts is None:
+                continue
+
+        try:
             # Update world_coords instantly using numpy advanced indexing
             indices = numpy.array(cache['vert_indices'], dtype=numpy.int32)
             if numpy.max(indices) >= len(verts): continue # topology changed wildly

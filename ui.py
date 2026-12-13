@@ -272,7 +272,8 @@ class VIEW3D_PT_uv_seams_overlay(bpy.types.Panel):
 
         if (vp_enabled or stretch_vp_enabled) and active:
             has_mod = any(
-                getattr(mod, 'show_on_cage', False)
+                getattr(mod, 'show_viewport', True)
+                and (getattr(mod, 'show_in_editmode', False) or getattr(mod, 'show_on_cage', False))
                 for obj in context.objects_in_mode
                 if obj.type == 'MESH'
                 for mod in obj.modifiers

@@ -214,3 +214,29 @@ def segments_intersect(a1, a2, b1, b2, eps=1e-6, det_eps=1e-12) -> bool:
     t = (qpx * sy - qpy * sx) / rxs
     u = (qpx * ry - qpy * rx) / rxs
     return eps < t < 1.0 - eps and eps < u < 1.0 - eps
+
+
+def get_eval_verts_if_matching(obj, bm_vert_count, bm_face_count=None, depsgraph=None):
+    """Return (eval_verts_or_None, topo_changed) for an Edit Mode mesh.
+
+    - Evaluated mesh has 0 verts (no separate Edit Mode eval mesh): (None, False).
+    - Vertex or polygon count differs from bm (Subsurf/Mirror/Bevel/Triangulate/GeoNodes): (None, True).
+    - Exact 1:1 match (normal mesh or pure deform modifier): (Nx3 float32 ndarray, False).
+    """
+    import bpy as _bpy
+    import numpy as _numpy
+    try:
+        dg = depsgraph if depsgraph is not None else _bpy.context.evaluated_depsgraph_get()
+        mesh = obj.evaluated_get(dg).data
+        ev_verts = len(mesh.vertices)
+        if ev_verts == 0:
+            return None, False
+        if ev_verts != bm_vert_count:
+            return None, True
+        if bm_face_count is not None and len(mesh.polygons) != bm_face_count:
+            return None, True
+        arr = _numpy.empty((ev_verts * 3,), dtype=_numpy.float32)
+        mesh.vertices.foreach_get('co', arr)
+        return arr.reshape(-1, 3), False
+    except Exception:
+        return None, False

@@ -255,16 +255,16 @@ def _build_connected_id_coords(islands, topo_groups, group_offset, total_global_
 
 def _build_obj_data(obj, uv_id_mode, uv_id_alpha,
                     obj_index=0, total_objs=1,
-                    eval_verts=None):
+                    use_eval_verts=False, context=None):
     _t_start = time.perf_counter()
     if obj.mode != 'EDIT':
-        return None, None, None, None, None, None, None
+        return None, None, None, None, None, None, None, None, False
     bm_copy = None
     try:
         bm_live = bmesh.from_edit_mesh(obj.data)
         bm_copy = bm_live.copy()
     except Exception:
-        return None, None, None, None, None, None, None
+        return None, None, None, None, None, None, None, None, False
 
     _t_copy = time.perf_counter()
     utils.log("timing_build", f"bm.copy: {(_t_copy - _t_start)*1000:.1f}ms")
@@ -278,7 +278,17 @@ def _build_obj_data(obj, uv_id_mode, uv_id_alpha,
         bm_copy.verts.ensure_lookup_table()
         bm_copy.verts.index_update()
         if len(bm_copy.faces) == 0:
-            return None, None, None, None, None, None, None
+            return None, None, None, None, None, None, None, None, False
+
+        face_count = len(bm_copy.faces)
+        vert_count = len(bm_copy.verts)
+        eval_verts = None
+        topo_modified = False
+        if use_eval_verts and context is not None:
+            dg = context.evaluated_depsgraph_get()
+            eval_verts, topo_modified = utils.get_eval_verts_if_matching(
+                obj, vert_count, face_count, depsgraph=dg
+            )
 
         uv_layer     = bm_copy.loops.layers.uv.verify()
         current_uv_hash = _uv_hash(bm_copy, uv_layer)
@@ -292,15 +302,18 @@ def _build_obj_data(obj, uv_id_mode, uv_id_alpha,
         geo_same = cached and cached.get('geo_hash') == current_geo_hash
         geo_dirty = cached.get('_geo_dirty', False) if cached else False
         utils.log("id_cache", f"{obj.name}: uv_same={uv_same} geo_same={geo_same} dirty={geo_dirty} cur_geo={current_geo_hash} cached_geo={cached.get('geo_hash') if cached else 'N/A'}")
-        if uv_same and geo_same and not geo_dirty:
-            utils.log("id_cache", f"{obj.name}: hit (uv={current_uv_hash}, geo={current_geo_hash})")
-            return (current_uv_hash, current_geo_hash), None, None, None, None, None, None
-        if uv_same and geo_same and geo_dirty:
-            # False alarm: depsgraph reported geometry changed but hash is identical.
-            # Clear dirty flag and skip expensive island extraction.
-            cached['_geo_dirty'] = False
-            utils.log("id_cache", f"{obj.name}: false alarm — hash unchanged, clearing dirty")
-            return (current_uv_hash, current_geo_hash), None, None, None, None, None, None
+        if uv_same and geo_same:
+            if cached.get('topo_modified', False) != topo_modified:
+                cached['topo_modified'] = topo_modified
+                stretch.set_3d_topo_modified(obj.name, topo_modified)
+            if geo_dirty:
+                # False alarm: depsgraph reported geometry changed but hash is identical.
+                # Clear dirty flag and skip expensive island extraction.
+                cached['_geo_dirty'] = False
+                utils.log("id_cache", f"{obj.name}: false alarm — hash unchanged, clearing dirty")
+            else:
+                utils.log("id_cache", f"{obj.name}: hit (uv={current_uv_hash}, geo={current_geo_hash})")
+            return (current_uv_hash, current_geo_hash), None, None, None, None, None, None, None, topo_modified
 
         obj_seed = utils.get_string_hash(obj.name)
         islands  = intersect.extract_islands(
@@ -351,11 +364,11 @@ def _build_obj_data(obj, uv_id_mode, uv_id_alpha,
         utils.log("timing_build", f"groups_and_coords: {(_t_groups - _t_extract)*1000:.1f}ms")
 
         # Batch compilation is deferred to draw_callback for safety during file load
-        return (current_uv_hash, current_geo_hash), None, islands, list(coords), list(colors), face_count, topo_groups
+        return (current_uv_hash, current_geo_hash), None, islands, list(coords), list(colors), face_count, topo_groups, vert_count, topo_modified
 
     except Exception as e:
         utils.log("build", f"error ({obj.name}): {e}")
-        return (current_uv_hash, current_geo_hash), None, None, None, None, None, None
+        return (current_uv_hash, current_geo_hash), None, None, None, None, None, None, None, False
     finally:
         if bm_copy:
             bm_copy.free()
@@ -996,21 +1009,9 @@ def update_batches_safe(context):
         for obj_index, obj in enumerate(edit_objs):
             active_names.add(obj.name)
 
-            eval_verts = None
-            if stretch_3d_active:
-                try:
-                    depsgraph = context.evaluated_depsgraph_get()
-                    obj_eval = obj.evaluated_get(depsgraph)
-                    mesh = obj_eval.data
-                    eval_verts = numpy.empty((len(mesh.vertices) * 3,), dtype=numpy.float32)
-                    mesh.vertices.foreach_get('co', eval_verts)
-                    eval_verts = eval_verts.reshape(-1, 3)
-                except Exception:
-                    eval_verts = None
-
-            new_hashes, new_id_batch, new_islands, new_id_coords, new_id_rgba, new_face_count, new_topo_groups = _build_obj_data(
+            new_hashes, new_id_batch, new_islands, new_id_coords, new_id_rgba, new_face_count, new_topo_groups, new_vert_count, new_topo_modified = _build_obj_data(
                 obj, uv_id_mode, uv_id_alpha, obj_index, total_objs,
-                eval_verts=eval_verts
+                use_eval_verts=stretch_3d_active, context=context
             )
 
             if new_hashes:
@@ -1028,6 +1029,8 @@ def update_batches_safe(context):
                     'id_coords': new_id_coords,
                     'id_rgba':   new_id_rgba,
                     'face_count': new_face_count,
+                    'vert_count': new_vert_count,
+                    'topo_modified': new_topo_modified,
                     'topo_groups': new_topo_groups,
                     'tex_w':     float(obj.uv_id_props.tex_res_x),
                     'tex_h':     float(obj.uv_id_props.tex_res_y),

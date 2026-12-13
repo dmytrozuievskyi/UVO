@@ -90,6 +90,8 @@ def draw(stretch_3d_cache, opacity, context, use_tint=False):
         target_cell_px = 40.0
 
         for obj_name, cache in stretch_3d_cache.items():
+            if cache.get('topo_modified'):
+                continue
             batch_key = 'batch_checker'
             if cache.get(batch_key) is None:
                 if not cache.get('world_coords') or not cache.get('uv_coords') or not cache.get('checker_colors'):

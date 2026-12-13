@@ -4,7 +4,7 @@ import bmesh
 import gpu
 from bpy.app.handlers import persistent
 from gpu_extras.batch import batch_for_shader
-from mathutils import Color
+from mathutils import Color, Vector
 from . import stretch
 from . import utils
 
@@ -130,7 +130,7 @@ def _cleanup_stale_viewports():
     for ptr in stale:
         del _viewport_states[ptr]
 
-def _extract_3d_boundary_edges(obj, bm, uv_layer):
+def _extract_3d_boundary_edges(obj, bm, uv_layer, eval_verts=None):
     """Extract world-space coordinates of edges that lie on UV island boundaries.
     
     An edge is a UV boundary if:
@@ -154,8 +154,13 @@ def _extract_3d_boundary_edges(obj, bm, uv_layer):
         if edge.hide or not utils.is_uv_boundary_edge(edge, uv_layer):
             continue
 
-        co1 = mw @ edge.verts[0].co
-        co2 = mw @ edge.verts[1].co
+        v0, v1 = edge.verts[0], edge.verts[1]
+        if eval_verts is not None and v0.index < len(eval_verts) and v1.index < len(eval_verts):
+            co1 = mw @ Vector(eval_verts[v0.index])
+            co2 = mw @ Vector(eval_verts[v1.index])
+        else:
+            co1 = mw @ v0.co
+            co2 = mw @ v1.co
         if edge == active_edge:
             coords = act_coords
         elif edge.select:
@@ -201,9 +206,13 @@ def _safe_update_seam_data(context, reason="unknown", changed_meshes=None):
                 
                 uv_layer = bm_copy.loops.layers.uv.verify()
                 bm_copy.edges.ensure_lookup_table()
+                bm_copy.verts.index_update()
+                eval_verts, _ = utils.get_eval_verts_if_matching(
+                    obj, len(bm_copy.verts), len(bm_copy.faces)
+                )
                 
                 t_extract_start = time.perf_counter()
-                unsel, sel, act = _extract_3d_boundary_edges(obj, bm_copy, uv_layer)
+                unsel, sel, act = _extract_3d_boundary_edges(obj, bm_copy, uv_layer, eval_verts)
                 t_extract_end = time.perf_counter()
                 
                 segs = (len(unsel) + len(sel) + len(act)) // 2
