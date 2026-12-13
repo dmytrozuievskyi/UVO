@@ -370,11 +370,13 @@ def _tris_overlap_sat(t1, t2):
         dots = [v[0]*ax[0]+v[1]*ax[1] for v in tri]
         return min(dots), max(dots)
     for ax in axes(t1) + axes(t2):
-        if abs(ax[0]) < 1e-10 and abs(ax[1]) < 1e-10:
+        ax_len = math.hypot(ax[0], ax[1])
+        if ax_len < 1e-10:
             continue
         mn1, mx1 = project(t1, ax)
         mn2, mx2 = project(t2, ax)
-        if mx1 < mn2 - EPSILON or mx2 < mn1 - EPSILON:
+        tol = EPSILON * ax_len
+        if mx1 <= mn2 + tol or mx2 <= mn1 + tol:
             return False
     return True
 
