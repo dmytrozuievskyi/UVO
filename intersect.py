@@ -325,39 +325,15 @@ def _island_geo_key(faces):
     return frozenset(co)
 
 
-def _aabb_overlap(a, b):
-    return not (
-        a[2] < b[0] - EPSILON or b[2] < a[0] - EPSILON or
-        a[3] < b[1] - EPSILON or b[3] < a[1] - EPSILON
-    )
-
-
 def _aabb_identical(a, b):
     return (abs(a[0]-b[0]) < UV_EPS and abs(a[1]-b[1]) < UV_EPS and
             abs(a[2]-b[2]) < UV_EPS and abs(a[3]-b[3]) < UV_EPS)
 
 
-def _seg_cross(p, r, q, s):
-    # Strict interior only — endpoints excluded.
-    rxs = r[0]*s[1] - r[1]*s[0]
-    if abs(rxs) < 1e-12:
-        return False
-    qp = (q[0]-p[0], q[1]-p[1])
-    t  = (qp[0]*s[1] - qp[1]*s[0]) / rxs
-    u  = (qp[0]*r[1] - qp[1]*r[0]) / rxs
-    return EPSILON < t < 1.0 - EPSILON and EPSILON < u < 1.0 - EPSILON
-
-
-def _segments_intersect(a1, a2, b1, b2):
-    r = (a2[0]-a1[0], a2[1]-a1[1])
-    s = (b2[0]-b1[0], b2[1]-b1[1])
-    return _seg_cross(a1, r, b1, s)
-
-
 def _boundaries_intersect(segs_a, segs_b):
     for a1, a2 in segs_a:
         for b1, b2 in segs_b:
-            if _segments_intersect(a1, a2, b1, b2):
+            if utils.segments_intersect(a1, a2, b1, b2, EPSILON):
                 return True
     return False
 
@@ -553,7 +529,7 @@ def _get_overlapping_pairs_cached(islands, stacked_idx, stacked_pairs,
                 tested.add(pk)
                 if pk in stacked_pairs:
                     continue
-                if not _aabb_overlap(a.aabb, b.aabb):
+                if not utils.aabbs_overlap(a.aabb, b.aabb, EPSILON):
                     continue
 
                 ka, kb = a.uv_key, b.uv_key
@@ -610,7 +586,7 @@ def _get_overlapping_pairs_cross_cached(islands_a, islands_b,
                     if pk in tested:
                         continue
                     tested.add(pk)
-                    if not _aabb_overlap(a.aabb, b.aabb):
+                    if not utils.aabbs_overlap(a.aabb, b.aabb, EPSILON):
                         continue
                     if (_aabb_identical(a.aabb, b.aabb)
                             and a.uv_key and b.uv_key

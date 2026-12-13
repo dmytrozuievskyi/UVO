@@ -421,6 +421,7 @@ void main() {
     bool is_persp = abs(ProjectionMatrix[3][3]) < 0.001;
 
     if (is_persp) {
+        // Layer 2 (3D seams): biased in front of mesh and Layer 1 (3D stretch)
         float z_near = -1e-4;
         if (va.z > z_near && vb.z > z_near) {
             v_side_px = 0.0;

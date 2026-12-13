@@ -409,3 +409,27 @@ def draw_3d(props_3d, context):
 def clear_3d():
     global _stretch_3d_cache
     _stretch_3d_cache.clear()
+
+
+def build_checker_frag_src(uv_expr: str, heat_var: str) -> str:
+    """Return shared GLSL fragment shader source for 2D and 3D stretch checkers."""
+    return f"""
+void main() {{
+    vec2 fuv = floor({uv_expr});
+    float checker = mod(fuv.x + fuv.y, 2.0);
+    int cell = (checker > 0.5) ? 1 : 0;
+
+    vec3 colDark  = vec3(0.0453, 0.0453, 0.0453);
+    vec3 colLight = vec3(0.1008, 0.1008, 0.1008);
+    vec3 col = (cell == 1) ? colLight : colDark;
+
+    if (use_tint == 1) {{
+        float tint = {heat_var}.a;
+        vec3 targetColor = (cell == 1) ? {heat_var}.rgb : ({heat_var}.rgb * 0.5);
+        float mixFactor = min(tint * 1.5, 0.75);
+        col = mix(col, targetColor, mixFactor);
+    }}
+
+    fragColor = vec4(col, opacity);
+}}
+"""

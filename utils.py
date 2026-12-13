@@ -190,3 +190,27 @@ def collect_depsgraph_mesh_updates(depsgraph, geometry_only=False):
             if u.id.data:
                 changed_names.add(u.id.data.name)
     return geometry_changed, changed_names
+
+
+def aabbs_overlap(a, b, eps=0.0) -> bool:
+    """Return True if two 2D AABBs (mn_u, mn_v, mx_u, mx_v) overlap within `eps`."""
+    return not (
+        a[2] < b[0] - eps or b[2] < a[0] - eps or
+        a[3] < b[1] - eps or b[3] < a[1] - eps
+    )
+
+
+def segments_intersect(a1, a2, b1, b2, eps=1e-6, det_eps=1e-12) -> bool:
+    """Return True if two 2D segments strictly cross in their interiors."""
+    rx = a2[0] - a1[0]
+    ry = a2[1] - a1[1]
+    sx = b2[0] - b1[0]
+    sy = b2[1] - b1[1]
+    rxs = rx * sy - ry * sx
+    if abs(rxs) < det_eps:
+        return False
+    qpx = b1[0] - a1[0]
+    qpy = b1[1] - a1[1]
+    t = (qpx * sy - qpy * sx) / rxs
+    u = (qpx * ry - qpy * rx) / rxs
+    return eps < t < 1.0 - eps and eps < u < 1.0 - eps

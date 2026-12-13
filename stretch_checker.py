@@ -39,29 +39,7 @@ void main() {
 """
 
 # Per-fragment checker. mod() avoids negative-modulo issues outside 0-1 tile.
-_FRAG_SRC = """
-void main() {
-    float d  = float(divisions);
-    int iu   = int(mod(floor(uvCoord.x * d), 2.0));
-    int iv   = int(mod(floor(uvCoord.y * d), 2.0));
-    int cell = (iu + iv) % 2;
-
-    vec3 colDark  = vec3(0.0453, 0.0453, 0.0453);
-    vec3 colLight = vec3(0.1008, 0.1008, 0.1008);
-    vec3 col = (cell == 1) ? colLight : colDark;
-
-    if (use_tint == 1) {
-        float tint = heatColor.a;  // deviation magnitude
-        // Dark cells get dimmer tint.
-        vec3 targetColor = (cell == 1) ? heatColor.rgb : (heatColor.rgb * 0.5);
-        float mixFactor = min(tint * 1.5, 0.75);
-        col = mix(col, targetColor, mixFactor);
-    }
-    float alpha = opacity;
-
-    fragColor = vec4(col, alpha);
-}
-"""
+_FRAG_SRC = stretch.build_checker_frag_src("uvCoord * float(divisions)", "heatColor")
 
 _shader = None
 

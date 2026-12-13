@@ -183,26 +183,10 @@ def _expanded_aabb(island, pad_u, pad_v):
     return (mn_u - pad_u, mn_v - pad_v, mx_u + pad_u, mx_v + pad_v)
 
 
-def _aabbs_overlap(a, b):
-    return not (a[2] < b[0] or b[2] < a[0] or a[3] < b[1] or b[3] < a[1])
-
-
-def _segs_cross(a1, a2, b1, b2):
-    rx = a2[0]-a1[0]; ry = a2[1]-a1[1]
-    sx = b2[0]-b1[0]; sy = b2[1]-b1[1]
-    rxs = rx*sy - ry*sx
-    if abs(rxs) < _EPS:
-        return False
-    qpx = b1[0]-a1[0]; qpy = b1[1]-a1[1]
-    t = (qpx*sy - qpy*sx) / rxs
-    u = (qpx*ry - qpy*rx) / rxs
-    return _EPS < t < 1.0-_EPS and _EPS < u < 1.0-_EPS
-
-
 def _zones_collide(off_a, off_b):
     for a1, a2 in off_a:
         for b1, b2 in off_b:
-            if _segs_cross(a1, a2, b1, b2):
+            if utils.segments_intersect(a1, a2, b1, b2, _EPS, _EPS):
                 return True
     return False
 
@@ -244,7 +228,7 @@ def _find_bad_islands(islands_data, pad_px, shared_seg_cache=None):
                 pk = (ia, ib) if ia < ib else (ib, ia)
                 if pk in candidates:
                     continue
-                if _aabbs_overlap(exp_aabbs[ia], exp_aabbs[ib]):
+                if utils.aabbs_overlap(exp_aabbs[ia], exp_aabbs[ib]):
                     candidates.add(pk)
 
     if not candidates:

@@ -2,6 +2,95 @@ import bpy
 import sys
 
 
+def _draw_texture_setup(layout, context):
+    layout.label(text="Texture Setup")
+
+    obj_props = context.active_object.uv_id_props if context.active_object else None
+
+    if obj_props:
+        tex_row = layout.row(align=True)
+        tex_row.prop(obj_props, "tex_res_x", text="")
+
+        link_icon = 'LINKED' if obj_props.tex_res_linked else 'UNLINKED'
+        tex_row.prop(obj_props, "tex_res_linked", text="", icon=link_icon, toggle=True)
+
+        res_y_sub = tex_row.row(align=True)
+        res_y_sub.enabled = not obj_props.tex_res_linked
+        res_y_sub.prop(obj_props, "tex_res_y", text="")
+
+        td_row = layout.row(align=True)
+        td_row.operator("uv.sample_stretch_texel", text="", icon='EYEDROPPER')
+        td_row.separator()
+        td_row.prop(obj_props, "stretch_target_texel", text="")
+        td_row.prop(obj_props, "stretch_texel_unit", text="")
+    else:
+        layout.label(text="No active object", icon='INFO')
+
+
+def _has_tex_mismatch(context) -> bool:
+    """Return True if selected objects have differing texture/texel settings."""
+    sel = [o for o in context.selected_objects if hasattr(o, 'uv_id_props')]
+    if len(sel) <= 1:
+        return False
+    ref = sel[0].uv_id_props
+    return any(
+        op.tex_res_x != ref.tex_res_x
+        or op.tex_res_y != ref.tex_res_y
+        or op.stretch_internal_texel != ref.stretch_internal_texel
+        for op in (o.uv_id_props for o in sel[1:])
+    )
+
+
+def _draw_warnings(layout, messages):
+    """Draw warning rows at the bottom of a panel under a single separator."""
+    if not messages:
+        return
+    layout.separator()
+    for msg in messages:
+        warn = layout.row(align=True)
+        warn.alert = True
+        warn.label(text=msg, icon='ERROR')
+
+
+def _draw_header_mute_popover(layout, native_on, is_active, operator_id, popover_panel, add_spacer=False):
+    pkg   = sys.modules.get(__package__)
+    pcoll = pkg.preview_collections.get("main") if pkg else None
+
+    if add_spacer:
+        layout.separator_spacer()
+
+    row = layout.row(align=True)
+    btn = row.row(align=True)
+    btn.active = native_on
+
+    if pcoll:
+        if is_active:
+            from . import draw
+            if draw.is_worker_busy():
+                frame = draw.get_busy_frame() % 12
+                icon_id = pcoll[f"clock_frame_{frame:02d}"].icon_id
+            else:
+                icon_id = pcoll["uv_overlay_on"].icon_id
+        else:
+            icon_id = pcoll["uv_overlay_off"].icon_id
+
+        btn.operator(
+            operator_id,
+            text="",
+            icon_value=icon_id,
+            depress=is_active,
+        )
+    else:
+        btn.operator(
+            operator_id,
+            text="",
+            icon='GROUP_UVS',
+            depress=is_active,
+        )
+
+    row.popover(panel=popover_panel, text="")
+
+
 class IMAGE_PT_uv_id_overlay(bpy.types.Panel):
     bl_label       = "UV ID Overlay"
     bl_idname      = "IMAGE_PT_uv_id_overlay"
@@ -25,28 +114,7 @@ class IMAGE_PT_uv_id_overlay(bpy.types.Panel):
 
         active = not props.is_muted
 
-        layout.label(text="Texture Setup")
-
-        obj_props = context.active_object.uv_id_props if context.active_object else None
-
-        if obj_props:
-            tex_row = layout.row(align=True)
-            tex_row.prop(obj_props, "tex_res_x", text="")
-
-            link_icon = 'LINKED' if obj_props.tex_res_linked else 'UNLINKED'
-            tex_row.prop(obj_props, "tex_res_linked", text="", icon=link_icon, toggle=True)
-
-            res_y_sub = tex_row.row(align=True)
-            res_y_sub.enabled = not obj_props.tex_res_linked
-            res_y_sub.prop(obj_props, "tex_res_y", text="")
-
-            td_row = layout.row(align=True)
-            td_row.operator("uv.sample_stretch_texel", text="", icon='EYEDROPPER')
-            td_row.separator()
-            td_row.prop(obj_props, "stretch_target_texel", text="")
-            td_row.prop(obj_props, "stretch_texel_unit", text="")
-        else:
-            layout.label(text="No active object", icon='INFO')
+        _draw_texture_setup(layout, context)
 
         layout.separator()
 
@@ -106,73 +174,25 @@ class IMAGE_PT_uv_id_overlay(bpy.types.Panel):
         split_str.prop(props, "stretch_mode", text="")
         split_str.prop(props, "stretch_opacity", text="", slider=True)
 
-        layout.separator()
-
-        if props.show_stretch or props.show_padding:
-            sel = [o for o in context.selected_objects if hasattr(o, 'uv_id_props')]
-            if len(sel) > 1:
-                ref = sel[0].uv_id_props
-                mismatch = False
-                for obj in sel[1:]:
-                    op = obj.uv_id_props
-                    if (op.tex_res_x != ref.tex_res_x
-                            or op.tex_res_y != ref.tex_res_y
-                            or op.stretch_internal_texel != ref.stretch_internal_texel):
-                        mismatch = True
-                        break
-                if mismatch:
-                    layout.separator()
-                    warn = layout.row(align=True)
-                    warn.alert = True
-                    warn.label(text="Objects have different texture settings",
-                               icon='ERROR')
+        warnings = []
+        if (props.show_stretch or props.show_padding) and _has_tex_mismatch(context):
+            warnings.append("Objects have different texture settings")
+        _draw_warnings(layout, warnings)
 
 
 def draw_header_button(self, context):
     if context.space_data.type != 'IMAGE_EDITOR':
         return
 
-    layout    = self.layout
     props     = context.scene.uv_id_props
     space     = context.space_data
     native_on = hasattr(space, 'overlay') and space.overlay.show_overlays
     is_active = (not props.is_muted) and native_on
 
-    pkg   = sys.modules.get(__package__)
-    pcoll = pkg.preview_collections.get("main") if pkg else None
-
-    layout.separator_spacer()
-
-    row = layout.row(align=True)
-    btn = row.row(align=True)
-    btn.active = native_on
-
-    if pcoll:
-        if is_active:
-            from . import draw as _draw
-            if _draw.is_worker_busy():
-                frame = _draw.get_busy_frame() % 12
-                icon_id = pcoll[f"clock_frame_{frame:02d}"].icon_id
-            else:
-                icon_id = pcoll["uv_overlay_on"].icon_id
-        else:
-            icon_id = pcoll["uv_overlay_off"].icon_id
-
-        btn.operator(
-            "uv.toggle_overlay",
-            text       = "",
-            icon_value = icon_id,
-            depress    = is_active,
-        )
-    else:
-        btn.operator(
-            "uv.toggle_overlay",
-            text    = "",
-            icon    = 'GROUP_UVS',
-            depress = is_active,
-        )
-
-    row.popover(panel="IMAGE_PT_uv_id_overlay", text="")
+    _draw_header_mute_popover(
+        self.layout, native_on, is_active,
+        "uv.toggle_overlay", "IMAGE_PT_uv_id_overlay", add_spacer=True
+    )
 
 
 class VIEW3D_PT_uv_seams_overlay(bpy.types.Panel):
@@ -203,28 +223,7 @@ class VIEW3D_PT_uv_seams_overlay(bpy.types.Panel):
         stretch_vp_enabled = draw_3d.is_stretch_active_in_space(space)
         prefs = context.preferences.addons[__package__].preferences
         
-        layout.label(text="Texture Setup")
-
-        obj_props = context.active_object.uv_id_props if context.active_object else None
-
-        if obj_props:
-            tex_row = layout.row(align=True)
-            tex_row.prop(obj_props, "tex_res_x", text="")
-
-            link_icon = 'LINKED' if obj_props.tex_res_linked else 'UNLINKED'
-            tex_row.prop(obj_props, "tex_res_linked", text="", icon=link_icon, toggle=True)
-
-            res_y_sub = tex_row.row(align=True)
-            res_y_sub.enabled = not obj_props.tex_res_linked
-            res_y_sub.prop(obj_props, "tex_res_y", text="")
-
-            td_row = layout.row(align=True)
-            td_row.operator("uv.sample_stretch_texel", text="", icon='EYEDROPPER')
-            td_row.separator()
-            td_row.prop(obj_props, "stretch_target_texel", text="")
-            td_row.prop(obj_props, "stretch_texel_unit", text="")
-        else:
-            layout.label(text="No active object", icon='INFO')
+        _draw_texture_setup(layout, context)
 
         layout.separator()
 
@@ -249,24 +248,6 @@ class VIEW3D_PT_uv_seams_overlay(bpy.types.Panel):
 
         layout.separator()
 
-        if stretch_vp_enabled:
-            sel = [o for o in context.selected_objects if hasattr(o, 'uv_id_props')]
-            if len(sel) > 1:
-                ref = sel[0].uv_id_props
-                mismatch = False
-                for obj in sel[1:]:
-                    op = obj.uv_id_props
-                    if (op.tex_res_x != ref.tex_res_x
-                            or op.tex_res_y != ref.tex_res_y
-                            or op.stretch_internal_texel != ref.stretch_internal_texel):
-                        mismatch = True
-                        break
-                if mismatch:
-                    warn = layout.row(align=True)
-                    warn.alert = True
-                    warn.label(text="Objects have different texture settings",
-                               icon='ERROR')
-
         layout.label(text="UV Seam")
         
         row_seam = layout.row(align=False)
@@ -285,65 +266,35 @@ class VIEW3D_PT_uv_seams_overlay(bpy.types.Panel):
         split_seam.prop(props, "seams_3d_mode", text="")
         split_seam.prop(prefs, "seams_3d_opacity", text="", slider=True)
         
+        warnings = []
+        if stretch_vp_enabled and _has_tex_mismatch(context):
+            warnings.append("Objects have different texture settings")
+
         if (vp_enabled or stretch_vp_enabled) and active:
-            has_mod = False
-            for obj in context.objects_in_mode:
-                if obj.type == 'MESH':
-                    for mod in obj.modifiers:
-                        if getattr(mod, 'show_on_cage', False):
-                            has_mod = True
-                            break
-                if has_mod:
-                    break
+            has_mod = any(
+                getattr(mod, 'show_on_cage', False)
+                for obj in context.objects_in_mode
+                if obj.type == 'MESH'
+                for mod in obj.modifiers
+            )
             if has_mod:
-                layout.separator()
-                warn = layout.row(align=True)
-                warn.alert = True
-                warn.label(text="Active modifiers may misalign overlay", icon='ERROR')
+                warnings.append("Active modifiers may misalign overlay")
+
+        _draw_warnings(layout, warnings)
 
 
 def draw_3d_header_button(self, context):
     if context.space_data.type != 'VIEW_3D':
         return
-        
-    layout = self.layout
-    props  = context.scene.uv_3d_seam_props
-    
+
+    props     = context.scene.uv_3d_seam_props
     native_on = hasattr(context.space_data, 'overlay') and context.space_data.overlay.show_overlays
     is_active = (not props.is_muted) and native_on
-    
-    pkg   = sys.modules.get(__package__)
-    pcoll = pkg.preview_collections.get("main") if pkg else None
-    
-    row = layout.row(align=True)
-    btn = row.row(align=True)
-    btn.active = native_on
-    
-    if pcoll:
-        if is_active:
-            from . import draw as _draw
-            if _draw.is_worker_busy():
-                frame = _draw.get_busy_frame() % 12
-                icon_id = pcoll[f"clock_frame_{frame:02d}"].icon_id
-            else:
-                icon_id = pcoll["uv_overlay_on"].icon_id
-        else:
-            icon_id = pcoll["uv_overlay_off"].icon_id
-        btn.operator(
-            "view3d.toggle_uvo_3d_mute",
-            text="",
-            icon_value=icon_id,
-            depress=is_active,
-        )
-    else:
-        btn.operator(
-            "view3d.toggle_uvo_3d_mute",
-            text="",
-            icon='GROUP_UVS',
-            depress=is_active,
-        )
-        
-    row.popover(panel="VIEW3D_PT_uv_seams_overlay", text="")
+
+    _draw_header_mute_popover(
+        self.layout, native_on, is_active,
+        "view3d.toggle_uvo_3d_mute", "VIEW3D_PT_uv_seams_overlay", add_spacer=False
+    )
 
 
 def register():

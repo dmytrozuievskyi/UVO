@@ -1,6 +1,7 @@
 import math
 import gpu
 from gpu_extras.batch import batch_for_shader
+from . import stretch
 from . import utils
 
 _shader = None
@@ -15,6 +16,7 @@ void main()
     bool is_persp = abs(ProjectionMatrix[3][3]) < 0.001;
     
     if (is_persp) {
+        // Layer 1 (3D stretch): stays behind Layer 2 (3D seams)
         float actual_dist = length(view_pos.xyz);
         float bias = (actual_dist * 0.0006 + 0.0005);
         vec3 view_dir = view_pos.xyz / actual_dist;
@@ -27,27 +29,7 @@ void main()
 }
 """
 
-_FRAG_SRC = """
-void main()
-{
-    vec2 fuv = floor(v_uv * divisions * vec2(1.0, aspect_y));
-    float checker = mod(fuv.x + fuv.y, 2.0);
-    int cell = (checker > 0.5) ? 1 : 0;
-    
-    vec3 colDark  = vec3(0.0453, 0.0453, 0.0453);
-    vec3 colLight = vec3(0.1008, 0.1008, 0.1008);
-    vec3 col = (cell == 1) ? colLight : colDark;
-    
-    if (use_tint == 1) {
-        float tint = v_heatColor.a;
-        vec3 targetColor = (cell == 1) ? v_heatColor.rgb : (v_heatColor.rgb * 0.5);
-        float mixFactor = min(tint * 1.5, 0.75);
-        col = mix(col, targetColor, mixFactor);
-    }
-    
-    fragColor = vec4(col, opacity);
-}
-"""
+_FRAG_SRC = stretch.build_checker_frag_src("v_uv * divisions * vec2(1.0, aspect_y)", "v_heatColor")
 
 def _get_shader():
     """Compile and cache the 3D stretch checker GPU shader."""
