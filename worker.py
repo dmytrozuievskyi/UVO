@@ -17,8 +17,8 @@ import math
 import time
 import traceback
 
-from . import intersect
-from . import stretch
+from .overlays import intersect
+from .overlays import stretch_math
 
 # Redirect stdout to stderr so print() doesn't corrupt the IPC pipe.
 ipc_out = None
@@ -129,7 +129,10 @@ def _run_classify(objects, cross_prev, tiled, job_id):
         for j in range(i + 1, n):
             oa, ob   = objects[i], objects[j]
             na, nb   = oa['name'], ob['name']
-            pair_key = (na, nb) if na <= nb else (nb, na)
+            if na > nb:
+                oa, ob = ob, oa
+                na, nb = nb, na
+            pair_key = (na, nb)
             p        = cross_prev.get(pair_key, {})
             t2       = time.perf_counter()
 
@@ -298,7 +301,7 @@ def _run_stretch(objects, job_id):
                     }
                 else:
                     total_computed += 1
-                    co, wuv, chk, hm = stretch.compute_island_stretch(isle, tex_w, tex_h, target_tx)
+                    co, wuv, chk, hm = stretch_math.compute_island_stretch(isle, tex_w, tex_h, target_tx)
                     r = {'coords': co, 'warped_uvs': wuv,
                          'checker_colors': chk, 'heatmap_colors': hm}
                     
@@ -308,7 +311,7 @@ def _run_stretch(objects, job_id):
                     }
             else:
                 total_computed += 1
-                co, wuv, chk, hm = stretch.compute_island_stretch(isle, tex_w, tex_h, target_tx)
+                co, wuv, chk, hm = stretch_math.compute_island_stretch(isle, tex_w, tex_h, target_tx)
                 r = {'coords': co, 'warped_uvs': wuv,
                      'checker_colors': chk, 'heatmap_colors': hm}
                 

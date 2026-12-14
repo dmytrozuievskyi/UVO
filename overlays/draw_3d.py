@@ -5,8 +5,9 @@ import gpu
 from bpy.app.handlers import persistent
 from gpu_extras.batch import batch_for_shader
 from mathutils import Color, Vector
+from .. import utils
+from . import shaders
 from . import stretch
-from . import utils
 
 # Module-level state
 _viewport_states = {}   # {space_ptr: ViewportState}
@@ -318,7 +319,9 @@ def draw_callback_3d():
         return
 
     # Get preferences
-    prefs = context.preferences.addons[__package__].preferences
+    prefs = utils.get_addon_prefs(context)
+    if prefs is None:
+        return
     color = (*prefs.seams_3d_color, prefs.seams_3d_opacity)
 
     theme = context.preferences.themes[0]
@@ -327,7 +330,7 @@ def draw_callback_3d():
     style = prefs.seams_3d_style
 
     # Get the appropriate shader
-    shader = _get_shader()
+    shader = shaders.get_seam_3d()
     if shader is None:
         return
 
@@ -429,111 +432,6 @@ def draw_callback_3d():
         gpu.state.blend_set('NONE')
         gpu.state.depth_test_set('LESS_EQUAL')
 
-_shader_solid = None
-
-def _create_biased_solid_shader():
-    info = gpu.types.GPUShaderCreateInfo()
-    iface = gpu.types.GPUStageInterfaceInfo("seam_3d_iface")
-    iface.smooth('FLOAT', "v_side_px")
-
-    info.vertex_in(0, 'VEC3', "pos_a")
-    info.vertex_in(1, 'VEC3', "pos_b")
-    info.vertex_in(2, 'VEC2', "corner")
-    info.vertex_out(iface)
-    info.fragment_out(0, 'VEC4', "fragColor")
-    info.push_constant('MAT4', "ModelViewMatrix")
-    info.push_constant('MAT4', "ProjectionMatrix")
-    info.push_constant('VEC4', "outer_color")
-    info.push_constant('VEC4', "inner_color")
-    info.push_constant('VEC2', "viewport_size")
-    info.push_constant('FLOAT', "outer_width")
-    info.push_constant('FLOAT', "inner_width")
-    info.push_constant('FLOAT', "depth_bias_multiplier")
-    info.vertex_source("""
-void main() {
-    vec4 va = ModelViewMatrix * vec4(pos_a, 1.0);
-    vec4 vb = ModelViewMatrix * vec4(pos_b, 1.0);
-
-    bool is_persp = abs(ProjectionMatrix[3][3]) < 0.001;
-
-    if (is_persp) {
-        // Layer 2 (3D seams): biased in front of mesh and Layer 1 (3D stretch)
-        float z_near = -1e-4;
-        if (va.z > z_near && vb.z > z_near) {
-            v_side_px = 0.0;
-            gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
-            return;
-        }
-        if (va.z > z_near) {
-            float t = (z_near - va.z) / (vb.z - va.z);
-            va = mix(va, vb, t);
-        } else if (vb.z > z_near) {
-            float t = (z_near - vb.z) / (va.z - vb.z);
-            vb = mix(vb, va, t);
-        }
-
-        float da = max(length(va.xyz), 1e-5);
-        va.xyz -= (va.xyz / da) * (da * 0.001 + 0.0008) * depth_bias_multiplier;
-        float db = max(length(vb.xyz), 1e-5);
-        vb.xyz -= (vb.xyz / db) * (db * 0.001 + 0.0008) * depth_bias_multiplier;
-    }
-
-    vec4 ca = ProjectionMatrix * va;
-    vec4 cb = ProjectionMatrix * vb;
-
-    if (!is_persp) {
-        float z_bias = (0.002 * depth_bias_multiplier) * ProjectionMatrix[2][2];
-        ca.z += z_bias;
-        cb.z += z_bias;
-    }
-
-    vec2 ndc_a = ca.xy / ca.w;
-    vec2 ndc_b = cb.xy / cb.w;
-    vec2 half_vp = viewport_size * 0.5;
-    vec2 screen_a = ndc_a * half_vp;
-    vec2 screen_b = ndc_b * half_vp;
-    vec2 dir = screen_b - screen_a;
-    float seg_len = length(dir);
-    vec2 nrm = (seg_len > 1e-4) ? vec2(-dir.y, dir.x) / seg_len : vec2(0.0, 1.0);
-
-    float half_quad = (outer_width + 1.0) * 0.5;
-    v_side_px = corner.y * half_quad;
-
-    vec4 clip_pos = (corner.x < 0.5) ? ca : cb;
-    vec2 offset_px = nrm * v_side_px;
-    clip_pos.xy += (offset_px / half_vp) * clip_pos.w;
-    gl_Position = clip_pos;
-}
-""")
-    info.fragment_source("""
-void main() {
-    float d = abs(v_side_px);
-    float half_outer = outer_width * 0.5;
-    float outer_alpha = 1.0 - smoothstep(half_outer - 0.5, half_outer + 0.5, d);
-    if (outer_alpha <= 0.001) {
-        discard;
-    }
-
-    vec4 col = outer_color;
-    if (inner_width > 0.0) {
-        float half_inner = inner_width * 0.5;
-        float inner_mix = 1.0 - smoothstep(half_inner - 0.5, half_inner + 0.5, d);
-        col = mix(outer_color, inner_color, inner_mix);
-    }
-    fragColor = vec4(col.rgb, col.a * outer_alpha);
-}
-""")
-    return gpu.shader.create_from_info(info)
-
-def _get_shader():
-    """Return the cached 3D shader."""
-    global _shader_solid
-    
-    if _shader_solid is None:
-        _shader_solid = _create_biased_solid_shader()
-        
-    return _shader_solid
-
 def any_viewport_active():
     """Return True if any viewport has the seams overlay enabled."""
     return any(s.enabled for s in _viewport_states.values())
@@ -556,7 +454,7 @@ def register():
         bpy.app.handlers.depsgraph_update_post.append(_depsgraph_update_handler_3d)
 
 def unregister():
-    global _draw_handler_3d, _shader_solid
+    global _draw_handler_3d
     
     # Restore native seams in all viewports before removing handler
     _restore_all_native_seams()
@@ -570,7 +468,6 @@ def unregister():
     
     _viewport_states.clear()
     _seam_cache.clear()
-    _shader_solid = None
 
 def _restore_all_native_seams():
     """On addon disable/unregister, restore ALL saved native seam states."""

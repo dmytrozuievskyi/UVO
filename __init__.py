@@ -241,31 +241,33 @@ def _uvo_worker_command(argv):
 
 if "bpy" in locals():
     importlib.reload(utils)
-    importlib.reload(offscreen)
+    importlib.reload(shaders)
+    importlib.reload(stretch_math)
     importlib.reload(intersect)
+    importlib.reload(offscreen)
     importlib.reload(padding)
-    importlib.reload(stretch_checker)
-    importlib.reload(stretch_heatmap)
-    importlib.reload(stretch_3d_checker)
-    importlib.reload(stretch_3d_heatmap)
     importlib.reload(stretch)
+    importlib.reload(mesh_data)
+    importlib.reload(intersect_cache)
+    importlib.reload(worker_ipc)
     importlib.reload(draw_3d)
-    importlib.reload(draw)
+    importlib.reload(draw_2d)
     importlib.reload(props)
     importlib.reload(ops)
     importlib.reload(ui)
 else:
     from . import utils
-    from . import offscreen
-    from . import intersect
-    from . import padding
-    from . import stretch_checker
-    from . import stretch_heatmap
-    from . import stretch_3d_checker
-    from . import stretch_3d_heatmap
-    from . import stretch
-    from . import draw_3d
-    from . import draw
+    from .overlays import shaders
+    from .overlays import stretch_math
+    from .overlays import intersect
+    from .overlays import offscreen
+    from .overlays import padding
+    from .overlays import stretch
+    from .overlays import mesh_data
+    from .overlays import intersect_cache
+    from .overlays import worker_ipc
+    from .overlays import draw_3d
+    from .overlays import draw_2d
     from . import props
     from . import ops
     from . import ui
@@ -377,7 +379,7 @@ def register():
 
     props.register()
     ops.register()
-    draw.register()
+    draw_2d.register()
     draw_3d.register()
     ui.register()
 
@@ -391,7 +393,8 @@ def unregister():
 
     ui.unregister()
     draw_3d.unregister()
-    draw.unregister()
+    draw_2d.unregister()
+    shaders.clear()
     ops.unregister()
     props.unregister()
 

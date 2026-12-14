@@ -1,5 +1,26 @@
 import colorsys
+import sys
 import traceback
+
+ADDON_PACKAGE = __package__
+
+
+def get_addon_module():
+    """Return the root extension module (safe to call from nested subpackages)."""
+    return sys.modules.get(ADDON_PACKAGE)
+
+
+def get_addon_prefs(context=None):
+    """Return UVOAddonPreferences for the extension, or None if unavailable."""
+    import bpy as _bpy
+    ctx = context if context is not None else _bpy.context
+    addon = ctx.preferences.addons.get(ADDON_PACKAGE)
+    return addon.preferences if addon else None
+
+
+def make_pair_key(name_a: str, name_b: str) -> tuple[str, str]:
+    """Return canonical sorted object-pair key for cross-object caches."""
+    return (name_a, name_b) if name_a <= name_b else (name_b, name_a)
 
 _HUE_MIN  = 0.06   # avoid red at both wheel ends — conflicts with error overlays
 _HUE_MAX  = 0.94
@@ -48,11 +69,10 @@ def _debug_enabled() -> bool:
     if _cached_debug is not None:
         return _cached_debug
     try:
-        import bpy as _bpy
-        prefs = _bpy.context.preferences.addons.get(__package__)
+        prefs = get_addon_prefs()
         if prefs is None:
             return False
-        _cached_debug = getattr(prefs.preferences, 'debug', False)
+        _cached_debug = getattr(prefs, 'debug', False)
         return _cached_debug
     except Exception:
         # Running outside Blender (worker subprocess) — always log.

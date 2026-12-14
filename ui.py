@@ -1,5 +1,5 @@
 import bpy
-import sys
+from . import utils
 
 
 def _draw_texture_setup(layout, context):
@@ -60,7 +60,7 @@ def _get_3d_warnings(context) -> list[str]:
     space = context.space_data
     active = not props.is_muted
 
-    from . import draw_3d, stretch
+    from .overlays import draw_3d, stretch
     vp_enabled = draw_3d.is_active_in_space(space)
     stretch_vp_enabled = draw_3d.is_stretch_active_in_space(space)
 
@@ -93,7 +93,7 @@ def _draw_warnings(layout, messages):
 
 
 def _draw_header_mute_popover(layout, native_on, is_active, operator_id, popover_panel, add_spacer=False, has_warning=False):
-    pkg   = sys.modules.get(__package__)
+    pkg   = utils.get_addon_module()
     pcoll = pkg.preview_collections.get("main") if pkg else None
 
     if add_spacer:
@@ -105,9 +105,9 @@ def _draw_header_mute_popover(layout, native_on, is_active, operator_id, popover
 
     if pcoll:
         if is_active:
-            from . import draw
-            if draw.is_worker_busy():
-                frame = draw.get_busy_frame() % 12
+            from .overlays import worker_ipc
+            if worker_ipc.is_busy():
+                frame = worker_ipc.get_busy_frame() % 12
                 icon_id = pcoll[f"clock_frame_{frame:02d}"].icon_id
             elif has_warning and "warning" in pcoll:
                 icon_id = pcoll["warning"].icon_id
@@ -258,10 +258,10 @@ class VIEW3D_PT_uv_seams_overlay(bpy.types.Panel):
 
         active = not props.is_muted
         
-        from . import draw_3d
+        from .overlays import draw_3d
         vp_enabled = draw_3d.is_active_in_space(space)
         stretch_vp_enabled = draw_3d.is_stretch_active_in_space(space)
-        prefs = context.preferences.addons[__package__].preferences
+        prefs = utils.get_addon_prefs(context)
         
         _draw_texture_setup(layout, context)
 

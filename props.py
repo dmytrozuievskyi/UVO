@@ -3,7 +3,7 @@ from . import utils
 
 
 def _sync_draw(context):
-    from . import draw
+    from .overlays import draw_2d
 
     space = context.space_data
     props = context.scene.uv_id_props
@@ -19,19 +19,19 @@ def _sync_draw(context):
     should_draw = native_on and addon_on and any_active
 
     if should_draw:
-        if not draw.draw_handler:
-            draw.draw_handler = bpy.types.SpaceImageEditor.draw_handler_add(
-                draw.draw_callback, (), 'WINDOW', 'POST_VIEW'
+        if not draw_2d.draw_handler:
+            draw_2d.draw_handler = bpy.types.SpaceImageEditor.draw_handler_add(
+                draw_2d.draw_callback, (), 'WINDOW', 'POST_VIEW'
             )
-        draw.update_batches_safe(context)
+        draw_2d.update_batches_safe(context)
     else:
-        if draw.draw_handler:
-            bpy.types.SpaceImageEditor.draw_handler_remove(draw.draw_handler, 'WINDOW')
-            draw.draw_handler = None
+        if draw_2d.draw_handler:
+            bpy.types.SpaceImageEditor.draw_handler_remove(draw_2d.draw_handler, 'WINDOW')
+            draw_2d.draw_handler = None
         
-        draw.clear_2d_caches(context, clear_obj_cache=not props.is_muted)
+        draw_2d.clear_2d_caches(context, clear_obj_cache=not props.is_muted)
 
-    draw._tag_redraw()
+    draw_2d._tag_redraw()
 
 
 def update_mute(self, context):
@@ -40,25 +40,25 @@ def update_mute(self, context):
 
 def update_uv_id(self, context):
 
-    from . import draw
-    draw.full_refresh(context)
+    from .overlays import draw_2d
+    draw_2d.full_refresh(context)
     _sync_draw(context)
 
 
 def update_uv_id_opacity(self, context):
     """Opacity only — swap alpha in cached batches, no reclassification."""
-    from . import draw
+    from .overlays import draw_2d
     if not self.is_muted and self.show_uv_id:
-        draw._rebuild_id_opacity(self)
-    draw._tag_redraw()
+        draw_2d._rebuild_id_opacity(self)
+    draw_2d._tag_redraw()
 
 
 def update_intersect_opacity(self, context):
     """Intersect opacity only — recolour cached hatch geometry, no reclassification."""
-    from . import draw
+    from .overlays import draw_2d
     if not self.is_muted and self.show_intersect:
-        draw._rebuild_intersect_opacity(self)
-    draw._tag_redraw()
+        draw_2d._rebuild_intersect_opacity(self)
+    draw_2d._tag_redraw()
 
 
 def update_show_uv_id(self, context):
@@ -71,8 +71,8 @@ def update_intersect(self, context):
 
 def update_intersect_settings(self, context):
 
-    from . import draw
-    draw.full_refresh(context)
+    from .overlays import draw_2d
+    draw_2d.full_refresh(context)
     _sync_draw(context)
 
 
@@ -81,10 +81,10 @@ def update_padding(self, context):
 
 
 def update_padding_settings(self, context):
-    from . import draw
+    from .overlays import draw_2d
     props = context.scene.uv_id_props
     if props.show_padding and not props.is_muted:
-        draw._rebuild_padding_batches(props)
+        draw_2d._rebuild_padding_batches(props)
     utils.tag_areas_redraw('IMAGE_EDITOR', context)
 
 
@@ -111,10 +111,10 @@ def _propagate_tex_res(self, context):
 
 def _sync_tex_cache_and_rebuild(self, context):
     """Sync all object tex_w/tex_h caches then rebuild padding & stretch."""
-    from . import draw
-    draw.sync_object_tex_settings(context.scene, include_texel=False)
+    from .overlays import draw_2d
+    draw_2d.sync_object_tex_settings(context.scene, include_texel=False)
     update_padding_settings(self, context)
-    draw.rebuild_stretch(context)
+    draw_2d.rebuild_stretch(context)
 
 
 def update_tex_res_x(self, context):
@@ -138,14 +138,14 @@ def update_stretch(self, context):
 
 
 def update_stretch_mode(self, context):
-    from . import draw
-    draw._tag_redraw()
+    from .overlays import draw_2d
+    draw_2d._tag_redraw()
 
 
 def update_stretch_opacity(self, context):
 
-    from . import draw
-    draw._tag_redraw()
+    from .overlays import draw_2d
+    draw_2d._tag_redraw()
 
 
 _is_updating_texel = False
@@ -155,9 +155,9 @@ def _do_texel_update():
     global _texel_timer_fn
     _texel_timer_fn = None
     if bpy.context:
-        from . import draw
-        draw.sync_object_tex_settings(bpy.context.scene, include_texel=True)
-        draw.rebuild_stretch(bpy.context)
+        from .overlays import draw_2d
+        draw_2d.sync_object_tex_settings(bpy.context.scene, include_texel=True)
+        draw_2d.rebuild_stretch(bpy.context)
     return None
 
 def update_stretch_target_texel(self, context):
@@ -385,20 +385,20 @@ class UVO_PG_id_properties(bpy.types.PropertyGroup):
 
 def update_seams_3d_mode(self, context):
     """When mode changes, update native seam visibility for all active viewports."""
-    from . import draw_3d
+    from .overlays import draw_3d
     draw_3d.sync_native_seams_all(context)
     draw_3d.tag_3d_redraw()
 
 
 def update_is_muted_3d(self, context):
-    from . import draw_3d
+    from .overlays import draw_3d
     draw_3d.sync_native_seams_all(context)
     draw_3d.tag_3d_redraw()
 
 
 def update_stretch_3d_display(self, context):
     """Redraw all active 3D viewports when 3D stretch mode or opacity changes."""
-    from . import draw_3d
+    from .overlays import draw_3d
     draw_3d.tag_3d_redraw()
 
 

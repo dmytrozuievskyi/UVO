@@ -1,54 +1,15 @@
 import bpy
 import gpu
 from gpu_extras.batch import batch_for_shader
-from . import utils
+from .. import utils
+from . import shaders
 
 _offscreen        = None    # gpu.types.GPUOffScreen
 _offscreen_size   = (0, 0)
 _offscreen_dirty  = True
 _offscreen_batch  = None    # (verts, uvs, idxs) raw quad data
 _offscreen_comp_batch = None  # compiled GPUBatch for composite quad (cached)
-_offscreen_shader = None    # compiled compositing shader
 _last_view_matrix = None    # snapshot for pan/zoom detection
-
-
-def _get_shader():
-    # Additive composite: discards pixels below threshold (one island),
-    # outputs red for pixels >= threshold (two+ islands overlapping).
-    global _offscreen_shader
-    if _offscreen_shader is not None:
-        return _offscreen_shader
-    try:
-        iface = gpu.types.GPUStageInterfaceInfo("uvo_iface")
-        iface.smooth('VEC2', "uvInterp")
-
-        info = gpu.types.GPUShaderCreateInfo()
-        info.vertex_in(0, 'VEC2', "pos")
-        info.vertex_in(1, 'VEC2', "uv")
-        info.vertex_out(iface)
-        info.fragment_out(0, 'VEC4', "fragColor")
-        info.sampler(0, 'FLOAT_2D', "image")
-        info.push_constant('FLOAT', "opacity")
-        info.push_constant('FLOAT', "threshold")
-        info.vertex_source("""
-void main() {
-    uvInterp = uv;
-    gl_Position = vec4(pos, 0.0, 1.0);
-}
-""")
-        info.fragment_source("""
-void main() {
-    float val = texture(image, uvInterp).r;
-    if (val < threshold) discard;
-    fragColor = vec4(1.0, 0.0, 0.0, opacity);
-}
-""")
-        _offscreen_shader = gpu.shader.create_from_info(info)
-        utils.log("shader", "offscreen shader created OK")
-    except Exception as e:
-        utils.log("shader", f"shader creation failed: {e}")
-        _offscreen_shader = None
-    return _offscreen_shader
 
 
 def _ensure(width, height):
@@ -134,7 +95,7 @@ def composite(opacity, threshold=0.6):
     if not _offscreen or not _offscreen_batch:
         return False
 
-    sh = _get_shader()
+    sh = shaders.get_composite()
     if sh is None:
         utils.log("shader", "unavailable — overlap fill skipped")
         return False
@@ -157,7 +118,7 @@ def composite(opacity, threshold=0.6):
 def free():
     """Release all GPU resources. Call on addon unregister."""
     global _offscreen, _offscreen_size, _offscreen_dirty
-    global _offscreen_batch, _offscreen_comp_batch, _offscreen_shader, _last_view_matrix
+    global _offscreen_batch, _offscreen_comp_batch, _last_view_matrix
     if _offscreen is not None:
         try:
             _offscreen.free()
@@ -168,5 +129,4 @@ def free():
     _offscreen_dirty      = True
     _offscreen_batch      = None
     _offscreen_comp_batch = None
-    _offscreen_shader     = None
     _last_view_matrix     = None

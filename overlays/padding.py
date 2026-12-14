@@ -2,17 +2,10 @@ import math
 import bpy
 import gpu
 from gpu_extras.batch import batch_for_shader
-from . import utils
+from .. import utils
+from . import shaders
 
 batches = {'ok': None, 'bad': None}
-_shader = None
-
-
-def _get_shader():
-    global _shader
-    if _shader is None:
-        _shader = gpu.shader.from_builtin('SMOOTH_COLOR')
-    return _shader
 
 
 _PREC = 5   # decimal places for endpoint key matching
@@ -349,7 +342,7 @@ def rebuild(props, obj_cache):
     ))
 
     try:
-        shader = _get_shader()
+        shader = shaders.get_smooth_color()
 
         def _make(coords, colors):
             if not coords:
@@ -367,7 +360,5 @@ def rebuild(props, obj_cache):
 
 def clear():
     """Release GPU batches."""
-    global _shader
     batches['ok']  = None
     batches['bad'] = None
-    _shader        = None

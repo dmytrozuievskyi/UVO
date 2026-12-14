@@ -4,7 +4,7 @@ import struct
 from collections import Counter as _Counter
 import mathutils
 
-from . import utils
+from .. import utils
 
 EPSILON    = 1e-6
 UV_EPS     = 1e-4

@@ -7,3 +7,4 @@
 *.md
 /.dev
 .DS_Store
+/overlays/__pycache__

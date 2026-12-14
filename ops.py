@@ -22,8 +22,8 @@ class UV_OT_refresh_id_overlay(bpy.types.Operator):
     bl_label  = "Refresh UV ID Overlay"
 
     def execute(self, context):
-        from . import draw
-        draw.full_refresh(context)
+        from .overlays import draw_2d
+        draw_2d.full_refresh(context)
         return {'FINISHED'}
 
 
@@ -234,7 +234,7 @@ class VIEW3D_OT_toggle_uv_seams_overlay(bpy.types.Operator):
                 and context.space_data.type == 'VIEW_3D')
     
     def execute(self, context):
-        from . import draw_3d
+        from .overlays import draw_3d
         draw_3d.toggle_viewport(context)
         return {'FINISHED'}
 
@@ -250,10 +250,10 @@ class VIEW3D_OT_toggle_uv_stretch_overlay(bpy.types.Operator):
                 and context.space_data.type == 'VIEW_3D')
     
     def execute(self, context):
-        from . import draw_3d
+        from .overlays import draw_3d
         if draw_3d.toggle_stretch_viewport(context):
-            from . import draw
-            draw.update_batches_safe(context)
+            from .overlays import draw_2d
+            draw_2d.update_batches_safe(context)
         return {'FINISHED'}
 
 
