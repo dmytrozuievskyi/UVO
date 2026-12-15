@@ -1,16 +1,18 @@
 import math
+import bpy
 import gpu
 from gpu_extras.batch import batch_for_shader
 
 from .. import utils
 from . import intersect
 from . import offscreen
+from . import shaders
 
 self_cache  = {}
 cross_cache = {}
 
-batches = {'hatch': None, 'checker': None}
-raw     = {'hatch': None, 'checker': None}
+batches = {'hatch': None, 'checker': None, 'outline': None}
+raw     = {'hatch': None, 'checker': None, 'outline': None}
 classify_valid = False
 
 hatch_seg_cache       = {}
@@ -18,6 +20,8 @@ cross_hatch_seg_cache = {}
 
 inter_island_tris   = []
 self_overlap_groups = []
+
+_CROSS_HATCH_ALPHA_MULT = 0.65
 
 
 def _island_in_tile0(isle):
@@ -213,64 +217,81 @@ def rebuild_from_cache(props, obj_cache):
         for fi in global_self_fold
     }
 
-    hatch_coords, hatch_colors               = [], []
-    white_checker_coords, white_checker_cols = [], []
-    blue_checker_coords, blue_checker_cols   = [], []
-    white_cross_col = (1.0, 1.0, 1.0, opacity)
-    blue_cross_col  = (0.20, 0.55, 1.0, opacity)
-    _hits = _miss = 0
+    red_col         = (1.0, 0.0, 0.0, opacity)
+    blue_col        = (0.15, 0.50, 1.0, opacity)
+    white_cross_col = (1.0, 1.0, 1.0, opacity * _CROSS_HATCH_ALPHA_MULT)
+
+    hatch_coords, hatch_colors             = [], []
+    checker_coords, checker_colors         = [], []
+    red_outline_coords, red_outline_cols   = [], []
+    blue_outline_coords, blue_outline_cols = [], []
+    stats = [0, 0]  # [hits, miss]
     live_keys = {isle.uv_key for isle in all_islands_flat if isle.uv_key is not None}
+
+    def _append_colored_segs(segs, col, out_coords, out_cols):
+        for p1, p2 in segs:
+            out_coords.extend(((p1[0], p1[1], 0.0), (p2[0], p2[1], 0.0)))
+            out_cols.extend((col, col))
+
+    def _cached_segs(cache_dict, cache_key, builder):
+        if cache_key is not None and cache_key in cache_dict:
+            stats[0] += 1
+            return cache_dict[cache_key]
+        segs = builder()
+        if cache_key is not None:
+            cache_dict[cache_key] = segs
+        stats[1] += 1
+        return segs
 
     for fi, isle in enumerate(all_islands_flat):
         key             = isle.uv_key
         is_self_fold    = fi in global_self_fold
         is_self_partial = fi in global_self_partial
         hatch_tris      = fold_single_map[fi] if is_self_fold else isle.tris
-        seg_key         = (key, is_self_fold) if key is not None else None
 
-        if fi in global_inter or is_self_partial:
-            r, g, b, _ = isle.color
-            hc = (r, g, b, opacity)
-            if seg_key is not None and seg_key in hatch_seg_cache:
-                segs = hatch_seg_cache[seg_key]; _hits += 1
-            else:
-                segs = intersect.generate_hatch(hatch_tris)
-                if seg_key is not None:
-                    hatch_seg_cache[seg_key] = segs
-                _miss += 1
-            for p1, p2 in segs:
-                hatch_coords.extend(((p1[0], p1[1], 0.0), (p2[0], p2[1], 0.0)))
-                hatch_colors.extend((hc, hc))
+        if fi in global_inter:
+            h_key = (key, is_self_fold, -45) if key is not None else None
+            segs = _cached_segs(
+                hatch_seg_cache, h_key,
+                lambda: intersect.generate_hatch(hatch_tris, angle_deg=-45),
+            )
+            _append_colored_segs(segs, red_col, hatch_coords, hatch_colors)
+
+        if is_self_partial:
+            s_key = (key, False, 45) if key is not None else None
+            segs = _cached_segs(
+                hatch_seg_cache, s_key,
+                lambda: intersect.generate_hatch(isle.tris, angle_deg=45),
+            )
+            _append_colored_segs(segs, blue_col, hatch_coords, hatch_colors)
 
         if is_self_fold or fi in global_stack:
-            if seg_key is not None and seg_key in cross_hatch_seg_cache:
-                cross_segs = cross_hatch_seg_cache[seg_key]; _hits += 1
-            else:
-                cross_segs = intersect.generate_cross_hatch(hatch_tris)
-                if seg_key is not None:
-                    cross_hatch_seg_cache[seg_key] = cross_segs
-                _miss += 1
+            c_key = (key, is_self_fold) if key is not None else None
+            cross_segs = _cached_segs(
+                cross_hatch_seg_cache, c_key,
+                lambda: intersect.generate_cross_hatch(hatch_tris),
+            )
+            _append_colored_segs(cross_segs, white_cross_col, checker_coords, checker_colors)
             if is_self_fold:
-                for p1, p2 in cross_segs:
-                    blue_checker_coords.extend(((p1[0], p1[1], 0.0), (p2[0], p2[1], 0.0)))
-                    blue_checker_cols.extend((blue_cross_col, blue_cross_col))
+                b_segs = intersect.get_clean_boundary_segs(isle, fold_single_map[fi])
+                _append_colored_segs(b_segs, blue_col, blue_outline_coords, blue_outline_cols)
             else:
-                for p1, p2 in cross_segs:
-                    white_checker_coords.extend(((p1[0], p1[1], 0.0), (p2[0], p2[1], 0.0)))
-                    white_checker_cols.extend((white_cross_col, white_cross_col))
+                _append_colored_segs(isle.boundary_segs, red_col, red_outline_coords, red_outline_cols)
 
-    checker_coords = white_checker_coords + blue_checker_coords
-    checker_colors = white_checker_cols + blue_checker_cols
+    outline_coords = red_outline_coords + blue_outline_coords
+    outline_colors = red_outline_cols + blue_outline_cols
 
     for dead in [k for k in hatch_seg_cache if not isinstance(k, tuple) or k[0] not in live_keys]:
         del hatch_seg_cache[dead]
     for dead in [k for k in cross_hatch_seg_cache if not isinstance(k, tuple) or k[0] not in live_keys]:
         del cross_hatch_seg_cache[dead]
 
-    raw['hatch']   = (hatch_coords, hatch_colors) if hatch_coords else None
-    raw['checker'] = (checker_coords, checker_colors) if checker_coords else None
+    raw['hatch']       = (hatch_coords, hatch_colors) if hatch_coords else None
+    raw['checker']     = (checker_coords, checker_colors) if checker_coords else None
+    raw['outline']     = (outline_coords, outline_colors) if outline_coords else None
     batches['hatch']   = None
     batches['checker'] = None
+    batches['outline'] = None
 
     _build_offscreen_tris(
         all_islands_flat, global_inter, global_inter_pairs,
@@ -281,8 +302,9 @@ def rebuild_from_cache(props, obj_cache):
     )
     classify_valid = True
     utils.log("async", f"hatch rebuilt: hatch_segs={len(hatch_coords)//2} "
-              f"stack={len(global_stack)} self_partial={len(global_self_partial)} "
-              f"self_fold={len(global_self_fold)} hits={_hits} miss={_miss}")
+              f"outline_segs={len(outline_coords)//2} stack={len(global_stack)} "
+              f"self_partial={len(global_self_partial)} self_fold={len(global_self_fold)} "
+              f"hits={stats[0]} miss={stats[1]}")
 
 
 def apply_worker_results(self_results, cross_results, obj_cache, props):
@@ -402,13 +424,14 @@ def sync_classify(props, obj_cache):
 
 
 def rebuild_opacity(props):
-    """Swap alpha in cached hatch/checker geometry — no reclassification."""
+    """Swap alpha in cached hatch/checker/outline geometry — no reclassification."""
     opacity = props.intersect_opacity
-    for key in ('hatch', 'checker'):
+    for key in ('hatch', 'checker', 'outline'):
         seg_raw = raw.get(key)
         if seg_raw:
+            alpha = opacity * _CROSS_HATCH_ALPHA_MULT if key == 'checker' else opacity
             coords, colors = seg_raw
-            raw[key] = (coords, [(r, g, b, opacity) for r, g, b, _ in colors])
+            raw[key] = (coords, [(r, g, b, alpha) for r, g, b, _ in colors])
         batches[key] = None
 
 
@@ -423,8 +446,10 @@ def clear_batches():
     global classify_valid
     batches['hatch']   = None
     batches['checker'] = None
+    batches['outline'] = None
     raw['hatch']       = None
     raw['checker']     = None
+    raw['outline']     = None
     classify_valid     = False
 
 
@@ -445,22 +470,23 @@ def clear_all():
 
 
 def draw(props, shader):
-    """Draw hatch/checker lines and offscreen red overlap fill."""
-    gpu.state.line_width_set(2.0)
+    """Draw hatch/checker lines, offscreen red/blue fills, and stack perimeter outlines."""
+    line_shader = shaders.get_polyline_smooth_color() or shader
 
-    if batches['hatch'] is None and raw.get('hatch'):
-        coords, colors = raw['hatch']
-        batches['hatch'] = batch_for_shader(shader, 'LINES', {"pos": coords, "color": colors})
-        shader.bind()
+    for key in ('hatch', 'checker', 'outline'):
+        if batches[key] is None and raw.get(key):
+            coords, colors = raw[key]
+            batches[key] = batch_for_shader(line_shader, 'LINES', {"pos": coords, "color": colors})
+
     if batches['hatch']:
-        batches['hatch'].draw(shader)
+        line_sh = shaders.bind_polyline(bpy.context, 2.0)
+        if line_sh is not None:
+            batches['hatch'].draw(line_sh)
 
-    if batches['checker'] is None and raw.get('checker'):
-        coords, colors = raw['checker']
-        batches['checker'] = batch_for_shader(shader, 'LINES', {"pos": coords, "color": colors})
-        shader.bind()
     if batches['checker']:
-        batches['checker'].draw(shader)
+        line_sh = shaders.bind_polyline(bpy.context, 1.0, scale_dpi=False)
+        if line_sh is not None:
+            batches['checker'].draw(line_sh)
 
     if inter_island_tris or self_overlap_groups:
         utils.log("pass4", f"red_tris={len(inter_island_tris)} blue_groups={len(self_overlap_groups)}")
@@ -469,4 +495,10 @@ def draw(props, shader):
         offscreen.render_and_composite(
             inter_island_tris, self_overlap_groups, shader, props.intersect_opacity
         )
-        shader.bind()  # restore after offscreen composite
+
+    if batches['outline']:
+        line_sh = shaders.bind_polyline(bpy.context, 2.5)
+        if line_sh is not None:
+            batches['outline'].draw(line_sh)
+
+    shader.bind()  # restore SMOOTH_COLOR for subsequent passes

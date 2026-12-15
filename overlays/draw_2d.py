@@ -458,13 +458,8 @@ def draw_callback():
         if props.show_intersect:
             intersect_cache.draw(props, shader)
 
-        gpu.state.line_width_set(1.0)
-
         if props.show_padding:
-            if padding.batches['ok']:
-                padding.batches['ok'].draw(shader)
-            if padding.batches['bad']:
-                padding.batches['bad'].draw(shader)
+            padding.draw(bpy.context)
 
     except Exception as e:
         utils.log_error("draw", e)

@@ -962,6 +962,53 @@ def extract_fold_layer_tris(isle):
     return unique_tris if unique_tris else isle.tris
 
 
+def _has_duplicate_boundary_segs(boundary_segs, prec=5):
+    seen = set()
+    for p1, p2 in boundary_segs:
+        ra = (round(p1[0], prec), round(p1[1], prec))
+        rb = (round(p2[0], prec), round(p2[1], prec))
+        if ra == rb:
+            continue
+        ek = (ra, rb) if ra <= rb else (rb, ra)
+        if ek in seen:
+            return True
+        seen.add(ek)
+    return False
+
+
+def extract_layer_boundary_segs(tris, prec=5):
+    """Extract outer/hole boundary segments from one clean layer of triangles."""
+    edge_counts = {}
+    edge_pts    = {}
+    for t in tris:
+        for k in range(3):
+            p1, p2 = t[k], t[(k + 1) % 3]
+            ra = (round(p1[0], prec), round(p1[1], prec))
+            rb = (round(p2[0], prec), round(p2[1], prec))
+            if ra == rb:
+                continue
+            ek = (ra, rb) if ra <= rb else (rb, ra)
+            edge_counts[ek] = edge_counts.get(ek, 0) + 1
+            if ek not in edge_pts:
+                edge_pts[ek] = (p1, p2)
+    return [edge_pts[ek] for ek, cnt in edge_counts.items() if cnt == 1]
+
+
+def get_clean_boundary_segs(isle, single_layer_tris=None):
+    """Return clean closed boundary segments for an island, handling welded exact folds."""
+    if single_layer_tris is not None:
+        segs = extract_layer_boundary_segs(single_layer_tris)
+        return segs if segs else isle.boundary_segs
+
+    if not isle.boundary_segs or _has_duplicate_boundary_segs(isle.boundary_segs):
+        kind, _ = classify_island_self_overlap(isle)
+        if kind == 'FOLDED':
+            segs = extract_layer_boundary_segs(extract_fold_layer_tris(isle))
+            if segs:
+                return segs
+    return isle.boundary_segs
+
+
 def classify_island_self_overlap(isle):
     """Classify one island's self-overlap as ('NONE', None), ('FOLDED', None), or ('PARTIAL', frozenset)."""
     pos_tris = []

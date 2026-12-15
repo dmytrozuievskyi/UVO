@@ -4,6 +4,7 @@ import gpu
 from gpu_extras.batch import batch_for_shader
 from .. import utils
 from . import shaders
+from . import intersect
 
 batches = {'ok': None, 'bad': None}
 
@@ -98,11 +99,13 @@ def _offset_contour(pts, res_x, res_y, pad_px, island_tris):
 
     en_x = []
     en_y = []
+    edge_lens = []
     for i in range(n):
         j  = (i + 1) % n
         dx = px[j][0] - px[i][0]
         dy = px[j][1] - px[i][1]
         L  = math.sqrt(dx * dx + dy * dy)
+        edge_lens.append(L)
         if L < 1e-10:
             en_x.append(0.0)
             en_y.append(0.0)
@@ -110,23 +113,40 @@ def _offset_contour(pts, res_x, res_y, pad_px, island_tris):
             en_x.append( sign * dy / L)
             en_y.append(-sign * dx / L)
 
-    # Verify outward direction.
-    flipped = False
+    # Verify outward direction across all exterior edges by length-weighted vote.
+    weight_keep = 0.0
+    weight_flip = 0.0
+    edge_state  = [None] * n
     for i in range(n):
-        if abs(en_x[i]) < 1e-10 and abs(en_y[i]) < 1e-10:
+        L = edge_lens[i]
+        if L < 1e-10:
             continue
-        j    = (i + 1) % n
+        j      = (i + 1) % n
         mx_u   = ((px[i][0] + px[j][0]) * 0.5) / res_x
         my_v   = ((px[i][1] + px[j][1]) * 0.5) / res_y
         step_u = en_x[i] / res_x * 1e-3
         step_v = en_y[i] / res_y * 1e-3
-        if _point_in_island(mx_u + step_u, my_v + step_v, island_tris):
-            flipped = True
-        break
+        out_in = _point_in_island(mx_u + step_u, my_v + step_v, island_tris)
+        in_in  = _point_in_island(mx_u - step_u, my_v - step_v, island_tris)
+        if not out_in and in_in:
+            edge_state[i] = 'KEEP'
+            weight_keep += L
+        elif out_in and not in_in:
+            edge_state[i] = 'FLIP'
+            weight_flip += L
 
+    flipped = weight_flip > weight_keep
     if flipped:
         en_x = [-v for v in en_x]
         en_y = [-v for v in en_y]
+
+    # Mixed winding (figure-8 / partially folded lobe): flip minority exterior edges outward.
+    if weight_keep > 0.0 and weight_flip > 0.0:
+        flip_target = 'KEEP' if flipped else 'FLIP'
+        for i in range(n):
+            if edge_state[i] == flip_target:
+                en_x[i] = -en_x[i]
+                en_y[i] = -en_y[i]
 
 
     vx = []
@@ -160,7 +180,8 @@ def _offset_contour(pts, res_x, res_y, pad_px, island_tris):
 
 
 def _offset_segs(island, res_x, res_y, pad_px):
-    contours = _build_contours(island.boundary_segs)
+    segs     = intersect.get_clean_boundary_segs(island)
+    contours = _build_contours(segs)
     result   = []
     for pts in contours:
         if len(pts) >= 3:
@@ -342,7 +363,7 @@ def rebuild(props, obj_cache):
     ))
 
     try:
-        shader = shaders.get_smooth_color()
+        shader = shaders.get_polyline_smooth_color() or shaders.get_smooth_color()
 
         def _make(coords, colors):
             if not coords:
@@ -356,6 +377,19 @@ def rebuild(props, obj_cache):
         utils.log("padding", f"batch build error: {e}")
         batches['ok']  = None
         batches['bad'] = None
+
+
+def draw(context=None):
+    """Draw green/red padding contour lines using DPI-aware polyline width."""
+    if not batches['ok'] and not batches['bad']:
+        return
+    sh = shaders.bind_polyline(context or bpy.context, 1.0)
+    if sh is None:
+        return
+    if batches['ok']:
+        batches['ok'].draw(sh)
+    if batches['bad']:
+        batches['bad'].draw(sh)
 
 
 def clear():

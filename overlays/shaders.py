@@ -28,6 +28,34 @@ def get_smooth_color():
     return _get_or_create('smooth_color', lambda: gpu.shader.from_builtin('SMOOTH_COLOR'))
 
 
+def get_polyline_smooth_color():
+    """Return cached built-in POLYLINE_SMOOTH_COLOR shader."""
+    return _get_or_create('polyline_smooth_color', lambda: gpu.shader.from_builtin('POLYLINE_SMOOTH_COLOR'))
+
+
+def bind_polyline(context, line_width_logical, scale_dpi=True):
+    """Bind DPI-aware POLYLINE_SMOOTH_COLOR shader (with SMOOTH_COLOR fallback)."""
+    poly = get_polyline_smooth_color()
+    if poly is not None:
+        scale = utils.get_pixel_size(context) if scale_dpi else 1.0
+        region = getattr(context, 'region', None) if context else None
+        if region is not None:
+            vp = (float(region.width), float(region.height))
+        else:
+            vp_raw = gpu.state.viewport_get()
+            vp = (float(vp_raw[2]), float(vp_raw[3]))
+        poly.bind()
+        poly.uniform_float("viewportSize", vp)
+        poly.uniform_float("lineWidth", float(line_width_logical) * scale)
+        return poly
+
+    sh = get_smooth_color()
+    if sh is not None:
+        gpu.state.line_width_set(float(line_width_logical))
+        sh.bind()
+    return sh
+
+
 def get_checker_2d():
     """Return compiled 2D stretch checker shader."""
     def _build():
