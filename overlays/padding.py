@@ -197,10 +197,34 @@ def _expanded_aabb(island, pad_u, pad_v):
     return (mn_u - pad_u, mn_v - pad_v, mx_u + pad_u, mx_v + pad_v)
 
 
+def _extreme_midpoints(segs):
+    """Return up to 4 midpoints (min-u, max-u, min-v, max-v edges) for O(N) containment check."""
+    if not segs:
+        return ()
+    e_min_u = e_max_u = e_min_v = e_max_v = None
+    min_u = min_v = float('inf')
+    max_u = max_v = float('-inf')
+    for a, b in segs:
+        mu = (a[0] + b[0]) * 0.5
+        mv = (a[1] + b[1]) * 0.5
+        if mu < min_u: min_u = mu; e_min_u = (mu, mv)
+        if mu > max_u: max_u = mu; e_max_u = (mu, mv)
+        if mv < min_v: min_v = mv; e_min_v = (mu, mv)
+        if mv > max_v: max_v = mv; e_max_v = (mu, mv)
+    return tuple({e_min_u, e_max_u, e_min_v, e_max_v})
+
+
 def _zones_collide(off_a, off_b):
     for a1, a2 in off_a:
         for b1, b2 in off_b:
             if utils.segments_intersect(a1, a2, b1, b2, _EPS, _EPS):
+                return True
+    if off_a and off_b:
+        for pt in _extreme_midpoints(off_a):
+            if intersect._point_in_polygon(pt, off_b):
+                return True
+        for pt in _extreme_midpoints(off_b):
+            if intersect._point_in_polygon(pt, off_a):
                 return True
     return False
 
@@ -261,6 +285,12 @@ def _find_bad_islands(islands_data, pad_px, shared_seg_cache=None):
 
     bad = set()
     for ia, ib in candidates:
+        isle_a = islands_data[ia][0]
+        isle_b = islands_data[ib][0]
+        if (intersect._aabb_identical(isle_a.aabb, isle_b.aabb)
+                and isle_a.uv_key and isle_b.uv_key
+                and isle_a.uv_key == isle_b.uv_key):
+            continue
         off_a = _get(ia)
         if not off_a:
             continue
