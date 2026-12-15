@@ -1,7 +1,6 @@
 import bpy
 import math
 import bmesh
-from collections import defaultdict
 from . import utils
 
 
@@ -22,8 +21,8 @@ class UV_OT_refresh_id_overlay(bpy.types.Operator):
     bl_label  = "Refresh UV ID Overlay"
 
     def execute(self, context):
-        from .overlays import draw_2d
-        draw_2d.full_refresh(context)
+        from . import draw
+        draw.full_refresh(context)
         return {'FINISHED'}
 
 
@@ -190,33 +189,60 @@ class UV_OT_sample_stretch_texel(bpy.types.Operator):
 
 
 def _find_uv_islands(faces, uv_layer):
-    """Group faces into UV islands using flood-fill over shared UV vertices."""
-    face_set   = set(faces)
-    visited    = set()
-    islands    = []
+    """Group faces into UV islands by shared mesh edges with matching UV coords."""
+    from .overlays import intersect
 
-    # Build a map: uv_coord_rounded → list of faces
-    uv_to_faces = defaultdict(list)
+    face_set   = set(faces)
+    fe_to_loop = {}
     for face in faces:
         for loop in face.loops:
-            key = (round(loop[uv_layer].uv.x, 6), round(loop[uv_layer].uv.y, 6))
-            uv_to_faces[key].append(face)
+            fe_to_loop[(face, loop.edge)] = loop
 
+    adj = {face: [] for face in faces}
+    seen_edges = set()
+    for face in faces:
+        for loop in face.loops:
+            edge = loop.edge
+            if edge in seen_edges:
+                continue
+            seen_edges.add(edge)
+            linked = [f for f in edge.link_faces if f in face_set]
+            if len(linked) < 2:
+                continue
+            for i in range(len(linked)):
+                f1 = linked[i]
+                l1 = fe_to_loop.get((f1, edge))
+                if l1 is None:
+                    continue
+                uv1a = l1[uv_layer].uv
+                uv1b = l1.link_loop_next[uv_layer].uv
+                for j in range(i + 1, len(linked)):
+                    f2 = linked[j]
+                    l2 = fe_to_loop.get((f2, edge))
+                    if l2 is None:
+                        continue
+                    uv2a = l2[uv_layer].uv
+                    uv2b = l2.link_loop_next[uv_layer].uv
+                    if ((intersect._uvclose(uv1a, uv2a) and intersect._uvclose(uv1b, uv2b)) or
+                            (intersect._uvclose(uv1a, uv2b) and intersect._uvclose(uv1b, uv2a))):
+                        adj[f1].append(f2)
+                        adj[f2].append(f1)
+
+    visited = set()
+    islands = []
     for start in faces:
         if start in visited:
             continue
-        island  = []
-        queue   = [start]
+        island = []
+        stack  = [start]
         visited.add(start)
-        while queue:
-            current = queue.pop()
-            island.append(current)
-            for loop in current.loops:
-                key = (round(loop[uv_layer].uv.x, 6), round(loop[uv_layer].uv.y, 6))
-                for neighbour in uv_to_faces[key]:
-                    if neighbour in face_set and neighbour not in visited:
-                        visited.add(neighbour)
-                        queue.append(neighbour)
+        while stack:
+            curr = stack.pop()
+            island.append(curr)
+            for nb in adj[curr]:
+                if nb not in visited:
+                    visited.add(nb)
+                    stack.append(nb)
         islands.append(island)
 
     return islands
@@ -234,7 +260,7 @@ class VIEW3D_OT_toggle_uv_seams_overlay(bpy.types.Operator):
                 and context.space_data.type == 'VIEW_3D')
     
     def execute(self, context):
-        from .overlays import draw_3d
+        from . import draw_3d
         draw_3d.toggle_viewport(context)
         return {'FINISHED'}
 
@@ -250,10 +276,10 @@ class VIEW3D_OT_toggle_uv_stretch_overlay(bpy.types.Operator):
                 and context.space_data.type == 'VIEW_3D')
     
     def execute(self, context):
-        from .overlays import draw_3d
+        from . import draw_3d
         if draw_3d.toggle_stretch_viewport(context):
-            from .overlays import draw_2d
-            draw_2d.update_batches_safe(context)
+            from . import draw
+            draw.update_batches_safe(context)
         return {'FINISHED'}
 
 
