@@ -497,5 +497,5 @@ def unregister():
     stretch.clear()
 
     _obj_cache.clear()
-    intersect_cache.clear_all(reset_constants=True)
+    intersect_cache.clear_all()
     utils.log_clear()

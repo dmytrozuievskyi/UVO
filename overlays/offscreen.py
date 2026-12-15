@@ -4,12 +4,15 @@ from gpu_extras.batch import batch_for_shader
 from .. import utils
 from . import shaders
 
-_offscreen        = None    # gpu.types.GPUOffScreen
-_offscreen_size   = (0, 0)
-_offscreen_dirty  = True
-_offscreen_batch  = None    # (verts, uvs, idxs) raw quad data
-_offscreen_comp_batch = None  # compiled GPUBatch for composite quad (cached)
-_last_view_matrix = None    # snapshot for pan/zoom detection
+_offscreen            = None    # gpu.types.GPUOffScreen
+_offscreen_size       = (0, 0)
+_offscreen_dirty      = True
+_offscreen_batch      = None    # (verts, uvs, idxs) raw quad data
+_offscreen_comp_batch = None    # compiled GPUBatch for composite quad (cached)
+_last_view_matrix     = None    # snapshot for pan/zoom detection
+
+GRAY_STEP         = 0.4
+OVERLAP_THRESHOLD = 0.6
 
 
 def _ensure(width, height):
@@ -48,11 +51,17 @@ def check_view_matrix():
     return False
 
 
-def render(tris, base_shader, gray_value=0.5):
-    """Draw intersecting island tris into the offscreen buffer at gray_value brightness.
+def _append_tris_channel(coords, colors, tris, color):
+    for tri in tris:
+        for v in tri:
+            coords.append((v[0], v[1], 0.0))
+            colors.append(color)
 
-    Uses ADDITIVE blend — pixels covered by N islands accumulate to N*gray_value.
-    composite() threshold is gray_value*1.5, so 2+ islands exceed it → red fill.
+
+def render(red_tris, base_shader, gray_value=GRAY_STEP, blue_groups=None, force=False):
+    """Draw overlap island tris into offscreen R (cross) and G/B (self) channels.
+
+    Uses ADDITIVE blend — pixels covered by 2+ tris in the same channel exceed threshold.
     """
     global _offscreen_dirty
 
@@ -60,21 +69,29 @@ def render(tris, base_shader, gray_value=0.5):
     if region:
         _ensure(region.width, region.height)
 
-    if not _offscreen or not tris:
+    bg0 = blue_groups[0] if blue_groups and len(blue_groups) >= 1 else None
+    bg1 = blue_groups[1] if blue_groups and len(blue_groups) >= 2 else None
+    has_blue = bool(bg0 or bg1)
+    has_any  = bool(red_tris) or has_blue
+
+    if not _offscreen or not has_any:
         _offscreen_dirty = False
         return
 
-    if not _offscreen_dirty:
+    if not _offscreen_dirty and not force:
         return
 
-    utils.log("offscreen", f"render: tris={len(tris)}, size={_offscreen_size}")
+    blue_count = (len(bg0) if bg0 else 0) + (len(bg1) if bg1 else 0)
+    utils.log("offscreen", f"render: red_tris={len(red_tris)}, blue_tris={blue_count}, size={_offscreen_size}")
 
     coords = []
     colors = []
-    for tri in tris:
-        for v in tri:
-            coords.append((v[0], v[1], 0.0))
-            colors.append((gray_value, gray_value, gray_value, 1.0))
+    if red_tris:
+        _append_tris_channel(coords, colors, red_tris, (gray_value, 0.0, 0.0, 1.0))
+    if bg0:
+        _append_tris_channel(coords, colors, bg0, (0.0, gray_value, 0.0, 1.0))
+    if bg1:
+        _append_tris_channel(coords, colors, bg1, (0.0, 0.0, gray_value, 1.0))
 
     with _offscreen.bind():
         fb = gpu.state.active_framebuffer_get()
@@ -90,8 +107,8 @@ def render(tris, base_shader, gray_value=0.5):
     _offscreen_dirty = False
 
 
-def composite(opacity, threshold=0.6):
-    """Composite offscreen texture over the viewport — red where pixels exceed threshold."""
+def composite(opacity, threshold=OVERLAP_THRESHOLD):
+    """Composite offscreen texture over the viewport — blue/red where channels exceed threshold."""
     if not _offscreen or not _offscreen_batch:
         return False
 
@@ -113,6 +130,22 @@ def composite(opacity, threshold=0.6):
     sh.uniform_float("threshold", threshold)
     _offscreen_comp_batch.draw(sh)
     return True
+
+
+def render_and_composite(red_tris, blue_groups, base_shader, opacity,
+                         gray_value=GRAY_STEP, threshold=OVERLAP_THRESHOLD):
+    """Render and composite red cross-overlap + non-colliding blue self-overlap groups."""
+    if not blue_groups or len(blue_groups) <= 2:
+        render(red_tris, base_shader, gray_value, blue_groups)
+        composite(opacity, threshold)
+        return
+
+    render(red_tris, base_shader, gray_value, blue_groups[:2], force=True)
+    composite(opacity, threshold)
+    for k in range(2, len(blue_groups), 2):
+        render([], base_shader, gray_value, blue_groups[k:k + 2], force=True)
+        composite(opacity, threshold)
+    mark_dirty()
 
 
 def free():

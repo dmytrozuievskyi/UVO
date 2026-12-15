@@ -6,9 +6,10 @@ import mathutils
 
 from .. import utils
 
-EPSILON    = 1e-6
-UV_EPS     = 1e-4
-UV_DECIMAL = 3
+EPSILON         = 1e-6
+UV_EPS          = 1e-4
+UV_DECIMAL      = 3
+DEGEN_AREA2_EPS = 1e-12
 
 
 class Island:
@@ -785,12 +786,264 @@ def generate_cross_hatch(tris, gap=0.01, angle_deg=45):
             generate_hatch(tris, gap=gap, angle_deg=-angle_deg))
 
 
+def _tri_signed_area2(tri):
+    return ((tri[1][0] - tri[0][0]) * (tri[2][1] - tri[0][1]) -
+            (tri[1][1] - tri[0][1]) * (tri[2][0] - tri[0][0]))
+
+
+def _tris_aabb_uv_key_area(tris):
+    mn_u = mn_v = float('inf')
+    mx_u = mx_v = float('-inf')
+    uvs = set()
+    total_area = 0.0
+    for t in tris:
+        total_area += abs(_tri_signed_area2(t)) * 0.5
+        for u, v in t:
+            if u < mn_u: mn_u = u
+            if u > mx_u: mx_u = u
+            if v < mn_v: mn_v = v
+            if v > mx_v: mx_v = v
+            uvs.add((round(u, UV_DECIMAL), round(v, UV_DECIMAL)))
+    return (mn_u, mn_v, mx_u, mx_v), frozenset(uvs), total_area
+
+
+def _tri_rounded_key(tri):
+    return frozenset((round(v[0], UV_DECIMAL), round(v[1], UV_DECIMAL)) for v in tri)
+
+
+def _tri_bounds(tri):
+    return (
+        min(tri[0][0], tri[1][0], tri[2][0]),
+        min(tri[0][1], tri[1][1], tri[2][1]),
+        max(tri[0][0], tri[1][0], tri[2][0]),
+        max(tri[0][1], tri[1][1], tri[2][1]),
+    )
+
+
+def _find_self_overlapping_tris(tris, stop_on_first=False):
+    """Return frozenset of triangle indices that strictly overlap another tri in tris."""
+    entries = []
+    for i, t in enumerate(tris):
+        if abs(_tri_signed_area2(t)) <= DEGEN_AREA2_EPS:
+            continue
+        mn_u, mn_v, mx_u, mx_v = _tri_bounds(t)
+        entries.append((i, t, mn_u, mn_v, mx_u, mx_v))
+
+    n = len(entries)
+    if n < 2:
+        return frozenset()
+
+    overlap = set()
+    if n < _SAT_SORT_MIN:
+        for i in range(n):
+            oi, ti, a_mn_u, a_mn_v, a_mx_u, a_mx_v = entries[i]
+            for j in range(i + 1, n):
+                oj, tj, b_mn_u, b_mn_v, b_mx_u, b_mx_v = entries[j]
+                if not stop_on_first and oi in overlap and oj in overlap:
+                    continue
+                if (a_mx_u < b_mn_u - EPSILON or b_mx_u < a_mn_u - EPSILON or
+                        a_mx_v < b_mn_v - EPSILON or b_mx_v < a_mn_v - EPSILON):
+                    continue
+                if _tris_overlap_sat(ti, tj):
+                    overlap.add(oi)
+                    overlap.add(oj)
+                    if stop_on_first:
+                        return frozenset(overlap)
+        return frozenset(overlap)
+
+    g_mn_u = min(e[2] for e in entries)
+    g_mn_v = min(e[3] for e in entries)
+    g_mx_u = max(e[4] for e in entries)
+    g_mx_v = max(e[5] for e in entries)
+    span = max(g_mx_u - g_mn_u, g_mx_v - g_mn_v, 1e-4)
+    n_cells = max(4.0, min(128.0, math.sqrt(n)))
+    cell_size = max(1e-4, span / n_cells)
+
+    grid = {}
+    oversized = []
+    for orig_i, t, mn_u, mn_v, mx_u, mx_v in entries:
+        cx0 = int(math.floor(mn_u / cell_size))
+        cy0 = int(math.floor(mn_v / cell_size))
+        cx1 = int(math.floor(mx_u / cell_size))
+        cy1 = int(math.floor(mx_v / cell_size))
+        if (cx1 - cx0 + 1) * (cy1 - cy0 + 1) > 64:
+            oversized.append((orig_i, t, mn_u, mn_v, mx_u, mx_v))
+            continue
+        cell_entry = (orig_i, t, mn_u, mn_v, mx_u, mx_v, cx0, cy0)
+        for cx in range(cx0, cx1 + 1):
+            for cy in range(cy0, cy1 + 1):
+                key = (cx, cy)
+                bucket = grid.get(key)
+                if bucket is None:
+                    grid[key] = [cell_entry]
+                else:
+                    bucket.append(cell_entry)
+
+    for (cx, cy), cell in grid.items():
+        if len(cell) < 2:
+            continue
+        m = len(cell)
+        for a in range(m):
+            ea = cell[a]
+            oa, ta, a_mn_u, a_mn_v, a_mx_u, a_mx_v, acx0, acy0 = ea
+            for b in range(a + 1, m):
+                eb = cell[b]
+                if (acx0 if acx0 > eb[6] else eb[6]) != cx or (acy0 if acy0 > eb[7] else eb[7]) != cy:
+                    continue
+                ob = eb[0]
+                if not stop_on_first and oa in overlap and ob in overlap:
+                    continue
+                if (a_mx_u < eb[2] - EPSILON or eb[4] < a_mn_u - EPSILON or
+                        a_mx_v < eb[3] - EPSILON or eb[5] < a_mn_v - EPSILON):
+                    continue
+                if _tris_overlap_sat(ta, eb[1]):
+                    overlap.add(oa)
+                    overlap.add(ob)
+                    if stop_on_first:
+                        return frozenset(overlap)
+
+    for oo, to, a_mn_u, a_mn_v, a_mx_u, a_mx_v in oversized:
+        for oe, te, b_mn_u, b_mn_v, b_mx_u, b_mx_v in entries:
+            if oo == oe:
+                continue
+            if not stop_on_first and oo in overlap and oe in overlap:
+                continue
+            if (a_mx_u < b_mn_u - EPSILON or b_mx_u < a_mn_u - EPSILON or
+                    a_mx_v < b_mn_v - EPSILON or b_mx_v < a_mn_v - EPSILON):
+                continue
+            if _tris_overlap_sat(to, te):
+                overlap.add(oo)
+                overlap.add(oe)
+                if stop_on_first:
+                    return frozenset(overlap)
+
+    return frozenset(overlap)
+
+
+def _is_exact_winding_fold(pos_tris, neg_tris):
+    pos_aabb, pos_key, pos_area = _tris_aabb_uv_key_area(pos_tris)
+    neg_aabb, neg_key, neg_area = _tris_aabb_uv_key_area(neg_tris)
+    if not _aabb_identical(pos_aabb, neg_aabb):
+        return False
+    if pos_key != neg_key:
+        return False
+    if abs(pos_area - neg_area) > max(1e-9, 0.01 * max(pos_area, neg_area)):
+        return False
+    if _find_self_overlapping_tris(pos_tris, stop_on_first=True):
+        return False
+    if _find_self_overlapping_tris(neg_tris, stop_on_first=True):
+        return False
+    return True
+
+
+def extract_fold_layer_tris(isle):
+    """Return one clean layer of triangles from an exact self-folded island."""
+    pos_tris = []
+    neg_tris = []
+    for t in isle.tris:
+        det = _tri_signed_area2(t)
+        if det > DEGEN_AREA2_EPS:
+            pos_tris.append(t)
+        elif det < -DEGEN_AREA2_EPS:
+            neg_tris.append(t)
+
+    if pos_tris and neg_tris and _is_exact_winding_fold(pos_tris, neg_tris):
+        return pos_tris
+
+    seen = set()
+    unique_tris = []
+    for t in isle.tris:
+        if abs(_tri_signed_area2(t)) <= DEGEN_AREA2_EPS:
+            continue
+        tk = _tri_rounded_key(t)
+        if tk not in seen:
+            seen.add(tk)
+            unique_tris.append(t)
+    return unique_tris if unique_tris else isle.tris
+
+
+def classify_island_self_overlap(isle):
+    """Classify one island's self-overlap as ('NONE', None), ('FOLDED', None), or ('PARTIAL', frozenset)."""
+    pos_tris = []
+    neg_tris = []
+    non_degen = []
+    for t in isle.tris:
+        det = _tri_signed_area2(t)
+        if abs(det) <= DEGEN_AREA2_EPS:
+            continue
+        non_degen.append(t)
+        if det > 0.0:
+            pos_tris.append(t)
+        else:
+            neg_tris.append(t)
+
+    if len(non_degen) < 2:
+        return ('NONE', None)
+
+    if pos_tris and neg_tris and _is_exact_winding_fold(pos_tris, neg_tris):
+        return ('FOLDED', None)
+
+    tri_counts = {}
+    unique_tris = []
+    for t in non_degen:
+        tk = _tri_rounded_key(t)
+        if tk not in tri_counts:
+            tri_counts[tk] = 1
+            unique_tris.append(t)
+        else:
+            tri_counts[tk] += 1
+
+    if tri_counts and all(c >= 2 for c in tri_counts.values()):
+        if not _find_self_overlapping_tris(unique_tris, stop_on_first=True):
+            return ('FOLDED', None)
+
+    overlap_indices = _find_self_overlapping_tris(isle.tris, stop_on_first=False)
+    if overlap_indices:
+        return ('PARTIAL', overlap_indices)
+
+    return ('NONE', None)
+
+
+def classify_self_overlaps(islands, prev_cache=None):
+    """Classify intra-island self-overlaps with per-island caching.
+
+    Returns (self_partial, self_fold, new_cache).
+    """
+    self_partial = {}
+    self_fold = set()
+    new_cache = {}
+    hits = misses = 0
+
+    for i, isle in enumerate(islands):
+        ck = (isle.uv_key, len(isle.tris), hash(tuple(isle.tris)))
+        cached = prev_cache.get(ck) if prev_cache is not None else None
+        if cached is not None:
+            kind, data = cached
+            hits += 1
+        else:
+            kind, data = classify_island_self_overlap(isle)
+            misses += 1
+
+        new_cache[ck] = (kind, data)
+        if kind == 'PARTIAL':
+            self_partial[i] = data
+        elif kind == 'FOLDED':
+            self_fold.add(i)
+
+    utils.log("classify_self", (
+        f"{len(islands)} islands, partial={len(self_partial)}, "
+        f"fold={len(self_fold)}, hits={hits}, miss={misses}"
+    ))
+    return self_partial, frozenset(self_fold), new_cache
+
+
 def normalize_island(isle):
     """Translate island so its centroid sits in tile (0,0). Preserves boundary_segs and uv_key."""
     if not isle.tris:
         norm               = Island([], isle.color, isle.object_name)
         norm.boundary_segs = []
         norm.uv_key        = isle.uv_key
+        norm.uv_area       = isle.uv_area
         return norm
 
     cx = (isle.aabb[0] + isle.aabb[2]) * 0.5
@@ -809,6 +1062,7 @@ def normalize_island(isle):
         ((p1[0] - du, p1[1] - dv), (p2[0] - du, p2[1] - dv))
         for p1, p2 in isle.boundary_segs
     ]
+    norm.uv_area       = isle.uv_area
     norm.uv_key        = (
         frozenset(
             (round(u - du, UV_DECIMAL), round(v - dv, UV_DECIMAL))

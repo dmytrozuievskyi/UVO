@@ -86,9 +86,10 @@ def _deserialize_island(d):
     return isle
 
 
-_worker_mesh_cache = {}  # {name: {'hash': int, 'islands': list, 'det_islands': list}}
-_stretch_cache     = {}  # {name: [(cache_key, result), ...]}  per-island stretch results
+_worker_mesh_cache   = {}  # {name: {'hash': int, 'islands': list, 'det_islands': list}}
+_stretch_cache       = {}  # {name: [(cache_key, result), ...]}  per-island stretch results
 _stretch_local_cache = {}  # {name: {local_cache_key: {'ref_a': A, 'ref_b': B, 'result': ...}}}
+_self_overlap_cache  = {}  # {name: {ck: (kind, data)}} per-island self-overlap results
 
 
 def _run_classify(objects, cross_prev, tiled, job_id):
@@ -109,18 +110,27 @@ def _run_classify(objects, cross_prev, tiled, job_id):
             prev_island_keys = p.get('island_keys'),
             prev_pair_cache  = p.get('pair_cache'),
         )
+        self_partial, self_fold, so_cache = intersect.classify_self_overlaps(
+            obj['islands'],
+            prev_cache=_self_overlap_cache.get(name),
+        )
+        _self_overlap_cache[name] = so_cache
+
         _wlog(f"job {job_id}: SELF done '{name}' "
               f"{(time.perf_counter()-t1)*1000:.0f}ms — "
-              f"inter={len(inter_idx)} stack={len(stack_idx)}")
+              f"inter={len(inter_idx)} stack={len(stack_idx)} "
+              f"self_partial={len(self_partial)} self_fold={len(self_fold)}")
 
         self_results[name] = {
-            'uv_hash':     obj['hash'],
-            'inter_idx':   inter_idx,
-            'stack_idx':   stack_idx,
-            'uv_key_hash': uv_kh,
-            'inter_pairs': i_pairs,
-            'island_keys': ikeys,
-            'pair_cache':  pcache,
+            'uv_hash':      obj['hash'],
+            'inter_idx':    inter_idx,
+            'stack_idx':    stack_idx,
+            'uv_key_hash':  uv_kh,
+            'inter_pairs':  i_pairs,
+            'island_keys':  ikeys,
+            'pair_cache':   pcache,
+            'self_partial': self_partial,
+            'self_fold':    self_fold,
         }
 
     cross_results = {}
@@ -361,6 +371,9 @@ def _handle_compute(job):
     for name in list(_stretch_local_cache):
         if name not in active_names:
             del _stretch_local_cache[name]
+    for name in list(_self_overlap_cache):
+        if name not in active_names:
+            del _self_overlap_cache[name]
 
     objects = []
     for od in obj_data:

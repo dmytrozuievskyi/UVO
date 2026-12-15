@@ -16,9 +16,8 @@ classify_valid = False
 hatch_seg_cache       = {}
 cross_hatch_seg_cache = {}
 
-inter_island_tris = []
-inter_gray        = 0.5   # 1/(n+1); 2+ islands -> exceeds threshold -> red fill
-inter_threshold   = 0.6
+inter_island_tris   = []
+self_overlap_groups = []
 
 
 def _island_in_tile0(isle):
@@ -27,14 +26,43 @@ def _island_in_tile0(isle):
     return (math.floor(cx) == 0 and math.floor(cy) == 0)
 
 
+def _translate_tris(tris, du, dv):
+    if du == 0 and dv == 0:
+        return tris
+    return [tuple((u - du, v - dv) for u, v in tri) for tri in tris]
+
+
+def _group_non_overlapping_tris(entries):
+    """Partition [(tris, aabb), ...] into groups whose AABBs do not overlap."""
+    groups = []
+    group_aabbs = []
+    for tris, aabb in entries:
+        placed = False
+        for gi, g_aabbs in enumerate(group_aabbs):
+            if not any(utils.aabbs_overlap(aabb, oa, intersect.EPSILON) for oa in g_aabbs):
+                groups[gi].extend(tris)
+                g_aabbs.append(aabb)
+                placed = True
+                break
+        if not placed:
+            groups.append(list(tris))
+            group_aabbs.append([aabb])
+    return groups
+
+
 def _build_offscreen_tris(all_islands_flat, global_inter, global_inter_pairs,
-                          tile_crossing_flat, tiled):
-    """Populate inter_island_tris for the offscreen red-fill pass."""
-    global inter_island_tris, inter_gray, inter_threshold
+                          tile_crossing_flat, tiled,
+                          global_self_fold=None, fold_single_map=None,
+                          global_self_partial=None):
+    """Populate inter_island_tris (red) and self_overlap_groups (blue) for offscreen fill."""
+    global inter_island_tris, self_overlap_groups
+
+    global_self_fold    = global_self_fold or ()
+    fold_single_map     = fold_single_map or {}
+    global_self_partial = global_self_partial or {}
 
     seen_norm_keys = set()
     inter_tris_raw = []
-    n_unique       = 0
 
     if tiled:
         painted_crossing = set()
@@ -44,9 +72,9 @@ def _build_offscreen_tris(all_islands_flat, global_inter, global_inter_pairs,
             touches_tile0 = (mn_u < 1.0 - intersect.UV_EPS and mx_u > intersect.UV_EPS and
                              mn_v < 1.0 - intersect.UV_EPS and mx_v > intersect.UV_EPS)
             if touches_tile0:
-                inter_tris_raw.append(isle.tris)
-                inter_tris_raw.append(isle.tris)
-                n_unique += 1
+                base_tris = fold_single_map[fi] if fi in global_self_fold else isle.tris
+                inter_tris_raw.append(base_tris)
+                inter_tris_raw.append(base_tris)
                 if _island_in_tile0(isle):
                     painted_crossing.add(fi)
 
@@ -57,36 +85,51 @@ def _build_offscreen_tris(all_islands_flat, global_inter, global_inter_pairs,
             isle_b = all_islands_flat[fi_b]
             if not _island_in_tile0(isle_a) and not _island_in_tile0(isle_b):
                 continue
-            norm_a = intersect.normalize_island(isle_a)
-            norm_b = intersect.normalize_island(isle_b)
-            for norm in (norm_a, norm_b):
+            for fi_x, isle_x in ((fi_a, isle_a), (fi_b, isle_b)):
+                norm = intersect.normalize_island(isle_x)
                 key = norm.uv_key
                 if key is not None:
                     if key in seen_norm_keys:
                         continue
                     seen_norm_keys.add(key)
-                inter_tris_raw.append(norm.tris)
-                n_unique += 1
+                if fi_x in global_self_fold:
+                    cx = (isle_x.aabb[0] + isle_x.aabb[2]) * 0.5
+                    cy = (isle_x.aabb[1] + isle_x.aabb[3]) * 0.5
+                    tris_x = _translate_tris(fold_single_map[fi_x], math.floor(cx), math.floor(cy))
+                else:
+                    tris_x = norm.tris
+                inter_tris_raw.append(tris_x)
     else:
         for fi, isle in enumerate(all_islands_flat):
             if fi not in global_inter:
                 continue
+            base_tris = fold_single_map[fi] if fi in global_self_fold else isle.tris
             if fi in tile_crossing_flat:
-                inter_tris_raw.append(isle.tris)
-                inter_tris_raw.append(isle.tris)
-                n_unique += 1
+                inter_tris_raw.append(base_tris)
+                inter_tris_raw.append(base_tris)
                 continue
             key = isle.uv_key
             if key is not None:
                 if key in seen_norm_keys:
                     continue
                 seen_norm_keys.add(key)
-            inter_tris_raw.append(isle.tris)
-            n_unique += 1
+            inter_tris_raw.append(base_tris)
 
-    inter_gray        = 1.0 / (n_unique + 1) if n_unique > 0 else 0.5
-    inter_threshold   = inter_gray * 1.5
     inter_island_tris = [tri for tris in inter_tris_raw for tri in tris]
+
+    blue_entries = []
+    for fi, tri_indices in global_self_partial.items():
+        isle = all_islands_flat[fi]
+        tris = [isle.tris[ti] for ti in tri_indices if ti < len(isle.tris)]
+        if not tris:
+            continue
+        mn_u = min(v[0] for t in tris for v in t)
+        mn_v = min(v[1] for t in tris for v in t)
+        mx_u = max(v[0] for t in tris for v in t)
+        mx_v = max(v[1] for t in tris for v in t)
+        blue_entries.append((tris, (mn_u, mn_v, mx_u, mx_v)))
+
+    self_overlap_groups = _group_non_overlapping_tris(blue_entries)
     offscreen.mark_dirty()
 
 
@@ -104,9 +147,11 @@ def rebuild_from_cache(props, obj_cache):
         for isle in cache['islands']
     ]
 
-    global_inter       = set()
-    global_stack       = set()
-    global_inter_pairs = set()
+    global_inter        = set()
+    global_stack        = set()
+    global_inter_pairs  = set()
+    global_self_partial = {}
+    global_self_fold    = set()
 
     obj_names    = list(obj_cache.keys())
     base_indices = {}
@@ -127,6 +172,11 @@ def rebuild_from_cache(props, obj_cache):
         for la, lb in entry.get('inter_pairs') or ():
             fa, fb = base + la, base + lb
             global_inter_pairs.add((fa, fb) if fa < fb else (fb, fa))
+        for li, tri_indices in (entry.get('self_partial') or {}).items():
+            if tri_indices:
+                global_self_partial[base + li] = tri_indices
+        for li in entry.get('self_fold') or ():
+            global_self_fold.add(base + li)
 
     for i in range(len(obj_names)):
         for j in range(i + 1, len(obj_names)):
@@ -158,42 +208,63 @@ def rebuild_from_cache(props, obj_cache):
             global_inter.add(fi)
             tile_crossing_flat.add(fi)
 
-    hatch_coords, hatch_colors     = [], []
-    checker_coords, checker_colors = [], []
-    checker_col = (1.0, 1.0, 1.0, opacity)
+    fold_single_map = {
+        fi: intersect.extract_fold_layer_tris(all_islands_flat[fi])
+        for fi in global_self_fold
+    }
+
+    hatch_coords, hatch_colors               = [], []
+    white_checker_coords, white_checker_cols = [], []
+    blue_checker_coords, blue_checker_cols   = [], []
+    white_cross_col = (1.0, 1.0, 1.0, opacity)
+    blue_cross_col  = (0.20, 0.55, 1.0, opacity)
     _hits = _miss = 0
     live_keys = {isle.uv_key for isle in all_islands_flat if isle.uv_key is not None}
 
     for fi, isle in enumerate(all_islands_flat):
-        key = isle.uv_key
-        if fi in global_inter:
+        key             = isle.uv_key
+        is_self_fold    = fi in global_self_fold
+        is_self_partial = fi in global_self_partial
+        hatch_tris      = fold_single_map[fi] if is_self_fold else isle.tris
+        seg_key         = (key, is_self_fold) if key is not None else None
+
+        if fi in global_inter or is_self_partial:
             r, g, b, _ = isle.color
             hc = (r, g, b, opacity)
-            if key is not None and key in hatch_seg_cache:
-                segs = hatch_seg_cache[key]; _hits += 1
+            if seg_key is not None and seg_key in hatch_seg_cache:
+                segs = hatch_seg_cache[seg_key]; _hits += 1
             else:
-                segs = intersect.generate_hatch(isle.tris)
-                if key is not None:
-                    hatch_seg_cache[key] = segs
+                segs = intersect.generate_hatch(hatch_tris)
+                if seg_key is not None:
+                    hatch_seg_cache[seg_key] = segs
                 _miss += 1
             for p1, p2 in segs:
                 hatch_coords.extend(((p1[0], p1[1], 0.0), (p2[0], p2[1], 0.0)))
                 hatch_colors.extend((hc, hc))
-        if fi in global_stack:
-            if key is not None and key in cross_hatch_seg_cache:
-                cross_segs = cross_hatch_seg_cache[key]; _hits += 1
-            else:
-                cross_segs = intersect.generate_cross_hatch(isle.tris)
-                if key is not None:
-                    cross_hatch_seg_cache[key] = cross_segs
-                _miss += 1
-            for p1, p2 in cross_segs:
-                checker_coords.extend(((p1[0], p1[1], 0.0), (p2[0], p2[1], 0.0)))
-                checker_colors.extend((checker_col, checker_col))
 
-    for dead in [k for k in hatch_seg_cache if k not in live_keys]:
+        if is_self_fold or fi in global_stack:
+            if seg_key is not None and seg_key in cross_hatch_seg_cache:
+                cross_segs = cross_hatch_seg_cache[seg_key]; _hits += 1
+            else:
+                cross_segs = intersect.generate_cross_hatch(hatch_tris)
+                if seg_key is not None:
+                    cross_hatch_seg_cache[seg_key] = cross_segs
+                _miss += 1
+            if is_self_fold:
+                for p1, p2 in cross_segs:
+                    blue_checker_coords.extend(((p1[0], p1[1], 0.0), (p2[0], p2[1], 0.0)))
+                    blue_checker_cols.extend((blue_cross_col, blue_cross_col))
+            else:
+                for p1, p2 in cross_segs:
+                    white_checker_coords.extend(((p1[0], p1[1], 0.0), (p2[0], p2[1], 0.0)))
+                    white_checker_cols.extend((white_cross_col, white_cross_col))
+
+    checker_coords = white_checker_coords + blue_checker_coords
+    checker_colors = white_checker_cols + blue_checker_cols
+
+    for dead in [k for k in hatch_seg_cache if not isinstance(k, tuple) or k[0] not in live_keys]:
         del hatch_seg_cache[dead]
-    for dead in [k for k in cross_hatch_seg_cache if k not in live_keys]:
+    for dead in [k for k in cross_hatch_seg_cache if not isinstance(k, tuple) or k[0] not in live_keys]:
         del cross_hatch_seg_cache[dead]
 
     raw['hatch']   = (hatch_coords, hatch_colors) if hatch_coords else None
@@ -201,11 +272,17 @@ def rebuild_from_cache(props, obj_cache):
     batches['hatch']   = None
     batches['checker'] = None
 
-    _build_offscreen_tris(all_islands_flat, global_inter, global_inter_pairs,
-                          tile_crossing_flat, tiled)
+    _build_offscreen_tris(
+        all_islands_flat, global_inter, global_inter_pairs,
+        tile_crossing_flat, tiled,
+        global_self_fold=global_self_fold,
+        fold_single_map=fold_single_map,
+        global_self_partial=global_self_partial,
+    )
     classify_valid = True
     utils.log("async", f"hatch rebuilt: hatch_segs={len(hatch_coords)//2} "
-              f"stack={len(global_stack)} hits={_hits} miss={_miss}")
+              f"stack={len(global_stack)} self_partial={len(global_self_partial)} "
+              f"self_fold={len(global_self_fold)} hits={_hits} miss={_miss}")
 
 
 def apply_worker_results(self_results, cross_results, obj_cache, props):
@@ -264,10 +341,16 @@ def sync_classify(props, obj_cache):
             prev_island_keys  = p.get('island_keys'),
             prev_pair_cache   = p.get('pair_cache'),
         )
+        self_partial, self_fold, so_cache = intersect.classify_self_overlaps(
+            islands,
+            prev_cache=p.get('self_overlap_cache'),
+        )
         self_cache[name] = {
             'uv_hash': cur_hash, 'inter_idx': inter_idx, 'stack_idx': stack_idx,
             'uv_key_hash': uv_kh, 'inter_pairs': i_pairs,
             'island_keys': island_keys, 'pair_cache': pair_cache,
+            'self_partial': self_partial, 'self_fold': self_fold,
+            'self_overlap_cache': so_cache,
         }
 
     active_pairs = set()
@@ -346,22 +429,19 @@ def clear_batches():
 
 
 def clear_mode_exit():
-    global inter_island_tris, classify_valid
+    global inter_island_tris, self_overlap_groups, classify_valid
     self_cache.clear()
     cross_cache.clear()
     clear_batches()
-    inter_island_tris = []
+    inter_island_tris   = []
+    self_overlap_groups = []
     offscreen.mark_dirty()
 
 
-def clear_all(reset_constants=False):
-    global inter_island_tris, inter_gray, inter_threshold
+def clear_all():
     clear_mode_exit()
     hatch_seg_cache.clear()
     cross_hatch_seg_cache.clear()
-    if reset_constants:
-        inter_gray      = 0.5
-        inter_threshold = 0.6
 
 
 def draw(props, shader):
@@ -382,10 +462,11 @@ def draw(props, shader):
     if batches['checker']:
         batches['checker'].draw(shader)
 
-    if inter_island_tris:
-        utils.log("pass4", f"tris={len(inter_island_tris)}")
+    if inter_island_tris or self_overlap_groups:
+        utils.log("pass4", f"red_tris={len(inter_island_tris)} blue_groups={len(self_overlap_groups)}")
         if offscreen.check_view_matrix():
             offscreen.mark_dirty()
-        offscreen.render(inter_island_tris, shader, inter_gray)
-        offscreen.composite(props.intersect_opacity, inter_threshold)
+        offscreen.render_and_composite(
+            inter_island_tris, self_overlap_groups, shader, props.intersect_opacity
+        )
         shader.bind()  # restore after offscreen composite
