@@ -22,6 +22,7 @@ inter_island_tris   = []
 self_overlap_groups = []
 
 _CROSS_HATCH_ALPHA_MULT = 0.65
+_OUTLINE_ALPHA_MULT     = 0.65
 
 
 def _island_in_tile0(isle):
@@ -217,9 +218,11 @@ def rebuild_from_cache(props, obj_cache):
         for fi in global_self_fold
     }
 
-    red_col         = (1.0, 0.0, 0.0, opacity)
-    blue_col        = (0.15, 0.50, 1.0, opacity)
-    white_cross_col = (1.0, 1.0, 1.0, opacity * _CROSS_HATCH_ALPHA_MULT)
+    red_col          = (1.0, 0.0, 0.0, opacity)
+    blue_col         = (0.15, 0.50, 1.0, opacity)
+    red_outline_col  = (1.0, 0.0, 0.0, opacity * _OUTLINE_ALPHA_MULT)
+    blue_outline_col = (0.15, 0.50, 1.0, opacity * _OUTLINE_ALPHA_MULT)
+    white_cross_col  = (1.0, 1.0, 1.0, opacity * _CROSS_HATCH_ALPHA_MULT)
 
     hatch_coords, hatch_colors             = [], []
     checker_coords, checker_colors         = [], []
@@ -274,9 +277,9 @@ def rebuild_from_cache(props, obj_cache):
             _append_colored_segs(cross_segs, white_cross_col, checker_coords, checker_colors)
             if is_self_fold:
                 b_segs = intersect.get_clean_boundary_segs(isle, fold_single_map[fi])
-                _append_colored_segs(b_segs, blue_col, blue_outline_coords, blue_outline_cols)
+                _append_colored_segs(b_segs, blue_outline_col, blue_outline_coords, blue_outline_cols)
             else:
-                _append_colored_segs(isle.boundary_segs, red_col, red_outline_coords, red_outline_cols)
+                _append_colored_segs(isle.boundary_segs, red_outline_col, red_outline_coords, red_outline_cols)
 
     outline_coords = red_outline_coords + blue_outline_coords
     outline_colors = red_outline_cols + blue_outline_cols
@@ -426,10 +429,15 @@ def sync_classify(props, obj_cache):
 def rebuild_opacity(props):
     """Swap alpha in cached hatch/checker/outline geometry — no reclassification."""
     opacity = props.intersect_opacity
+    mults = {
+        'hatch':   1.0,
+        'checker': _CROSS_HATCH_ALPHA_MULT,
+        'outline': _OUTLINE_ALPHA_MULT,
+    }
     for key in ('hatch', 'checker', 'outline'):
         seg_raw = raw.get(key)
         if seg_raw:
-            alpha = opacity * _CROSS_HATCH_ALPHA_MULT if key == 'checker' else opacity
+            alpha = opacity * mults[key]
             coords, colors = seg_raw
             raw[key] = (coords, [(r, g, b, alpha) for r, g, b, _ in colors])
         batches[key] = None
@@ -497,7 +505,7 @@ def draw(props, shader):
         )
 
     if batches['outline']:
-        line_sh = shaders.bind_polyline(bpy.context, 2.5)
+        line_sh = shaders.bind_polyline(bpy.context, 1.5, scale_dpi=False)
         if line_sh is not None:
             batches['outline'].draw(line_sh)
 
