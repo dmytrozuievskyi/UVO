@@ -77,7 +77,7 @@ def _build_offscreen_tris(all_islands_flat, global_inter, global_inter_pairs,
             touches_tile0 = (mn_u < 1.0 - intersect.UV_EPS and mx_u > intersect.UV_EPS and
                              mn_v < 1.0 - intersect.UV_EPS and mx_v > intersect.UV_EPS)
             if touches_tile0:
-                base_tris = fold_single_map[fi] if fi in global_self_fold else isle.tris
+                base_tris = fold_single_map[fi] if fi in global_self_fold else intersect.get_uv_tris(isle)
                 inter_tris_raw.append(base_tris)
                 inter_tris_raw.append(base_tris)
                 if _island_in_tile0(isle):
@@ -102,13 +102,13 @@ def _build_offscreen_tris(all_islands_flat, global_inter, global_inter_pairs,
                     cy = (isle_x.aabb[1] + isle_x.aabb[3]) * 0.5
                     tris_x = _translate_tris(fold_single_map[fi_x], math.floor(cx), math.floor(cy))
                 else:
-                    tris_x = norm.tris
+                    tris_x = intersect.get_uv_tris(norm)
                 inter_tris_raw.append(tris_x)
     else:
         for fi, isle in enumerate(all_islands_flat):
             if fi not in global_inter:
                 continue
-            base_tris = fold_single_map[fi] if fi in global_self_fold else isle.tris
+            base_tris = fold_single_map[fi] if fi in global_self_fold else intersect.get_uv_tris(isle)
             if fi in tile_crossing_flat:
                 inter_tris_raw.append(base_tris)
                 inter_tris_raw.append(base_tris)
@@ -125,7 +125,8 @@ def _build_offscreen_tris(all_islands_flat, global_inter, global_inter_pairs,
     blue_entries = []
     for fi, tri_indices in global_self_partial.items():
         isle = all_islands_flat[fi]
-        tris = [isle.tris[ti] for ti in tri_indices if ti < len(isle.tris)]
+        uv_tris = intersect.get_uv_tris(isle)
+        tris = [uv_tris[ti] for ti in tri_indices if ti < len(uv_tris)]
         if not tris:
             continue
         mn_u = min(v[0] for t in tris for v in t)
@@ -250,7 +251,8 @@ def rebuild_from_cache(props, obj_cache):
         key             = isle.uv_key
         is_self_fold    = fi in global_self_fold
         is_self_partial = fi in global_self_partial
-        hatch_tris      = fold_single_map[fi] if is_self_fold else isle.tris
+        uv_tris         = intersect.get_uv_tris(isle)
+        hatch_tris      = fold_single_map[fi] if is_self_fold else uv_tris
 
         if fi in global_inter:
             h_key = (key, is_self_fold, -45) if key is not None else None
@@ -264,7 +266,7 @@ def rebuild_from_cache(props, obj_cache):
             s_key = (key, False, 45) if key is not None else None
             segs = _cached_segs(
                 hatch_seg_cache, s_key,
-                lambda: intersect.generate_hatch(isle.tris, angle_deg=45),
+                lambda: intersect.generate_hatch(uv_tris, angle_deg=45),
             )
             _append_colored_segs(segs, blue_col, hatch_coords, hatch_colors)
 

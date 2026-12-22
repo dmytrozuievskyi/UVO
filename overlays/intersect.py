@@ -13,11 +13,12 @@ DEGEN_AREA2_EPS = 1e-12
 
 
 class Island:
-    __slots__ = ('tris', 'aabb', 'uv_key', 'geo_key', 'local_key', 'ref_a', 'ref_b', 'color', 'object_name',
+    __slots__ = ('tris', 'uv_tris', 'aabb', 'uv_key', 'geo_key', 'local_key', 'ref_a', 'ref_b', 'color', 'object_name',
                  'boundary_segs', 'tri_centers', 'jacobians', 'uv_area', 'surface_area', 'world_tris', 'face_indices', 'vert_indices', 'hide_flags')
 
     def __init__(self, tris, color, object_name=''):
         self.tris          = tris
+        self.uv_tris       = None
         self.color         = color
         self.object_name   = object_name
         self.uv_key        = None
@@ -46,6 +47,73 @@ class Island:
         else:
             self.aabb        = (0.0, 0.0, 0.0, 0.0)
             self.tri_centers = []
+
+
+def get_uv_tris(isle):
+    """Return clean 2D-triangulated UV triangles if available, else isle.tris."""
+    return isle.uv_tris if isle.uv_tris is not None else isle.tris
+
+
+def _triangulate_face_uv_2d(face, uv_layer):
+    """Re-triangulate a concave quad/n-gon in 2D UV space when 3D diagonals fold."""
+    uvs = [(l[uv_layer].uv.x, l[uv_layer].uv.y) for l in face.loops]
+    n = len(uvs)
+    if n < 4:
+        return None
+
+    poly_area2 = 0.0
+    for i in range(n):
+        j = (i + 1) % n
+        poly_area2 += uvs[i][0] * uvs[j][1] - uvs[j][0] * uvs[i][1]
+    if abs(poly_area2) <= DEGEN_AREA2_EPS:
+        return None
+
+    if n == 4:
+        for t1, t2 in (
+            ((uvs[0], uvs[1], uvs[2]), (uvs[0], uvs[2], uvs[3])),
+            ((uvs[0], uvs[1], uvs[3]), (uvs[1], uvs[2], uvs[3])),
+        ):
+            d1 = _tri_signed_area2(t1)
+            d2 = _tri_signed_area2(t2)
+            if poly_area2 > 0.0:
+                if d1 >= -DEGEN_AREA2_EPS and d2 >= -DEGEN_AREA2_EPS:
+                    return [t1, t2]
+            else:
+                if d1 <= DEGEN_AREA2_EPS and d2 <= DEGEN_AREA2_EPS:
+                    return [t1, t2]
+        return None
+
+    # Verify simple 2D polygon boundary before tessellating n-gon.
+    for i in range(n):
+        a1, a2 = uvs[i], uvs[(i + 1) % n]
+        for j in range(i + 2, n):
+            if i == 0 and j == n - 1:
+                continue
+            b1, b2 = uvs[j], uvs[(j + 1) % n]
+            if utils.segments_intersect(a1, a2, b1, b2, EPSILON):
+                return None
+
+    try:
+        tess = mathutils.geometry.tessellate_polygon([[mathutils.Vector(p) for p in uvs]])
+    except Exception:
+        return None
+    if not tess:
+        return None
+
+    out = []
+    sum_abs = 0.0
+    for i, j, k in tess:
+        tri = (uvs[i], uvs[j], uvs[k])
+        det = _tri_signed_area2(tri)
+        if det * poly_area2 < 0.0:
+            tri = (uvs[i], uvs[k], uvs[j])
+            det = -det
+        sum_abs += abs(det)
+        out.append(tri)
+
+    if abs(sum_abs - abs(poly_area2)) > max(1e-6, 1e-3 * abs(poly_area2)):
+        return None
+    return out
 
 
 def _uvclose(a, b):
@@ -154,12 +222,19 @@ def extract_islands(bm_copy, uv_layer, alpha_val, obj_seed, utils_mod,
         island_faces = [bm_copy.faces[i] for i in face_index_set]
         
         ta = time.perf_counter()
-        tris, world_tris, vert_indices, hide_flags, jacobians, uv_area, surf_area = _fan_tris_and_data(island_faces, uv_layer, matrix_world, eval_verts, face_tris)
+        tris, world_tris, vert_indices, hide_flags, jacobians, uv_area, surf_area, uv_tris = _fan_tris_and_data(island_faces, uv_layer, matrix_world, eval_verts, face_tris)
         tb = time.perf_counter()
         t_fan += (tb - ta)
 
         if tris:
             isle               = Island(tris, col, object_name)
+            if uv_tris is not None:
+                isle.uv_tris     = uv_tris
+                isle.tri_centers = [
+                    ((t[0][0]+t[1][0]+t[2][0]) / 3.0,
+                     (t[0][1]+t[1][1]+t[2][1]) / 3.0)
+                    for t in uv_tris
+                ]
             isle.world_tris    = world_tris
             isle.vert_indices  = vert_indices
             isle.hide_flags    = hide_flags
@@ -276,6 +351,7 @@ def _emit_triangle(l0, l1, l2, uv_layer, matrix_world, has_matrix, is_hidden, tr
 
 def _fan_tris_and_data(faces, uv_layer, matrix_world, eval_verts=None, face_tris=None):
     tris = []
+    uv_tris = None
     world_tris = []
     vert_indices = []
     hide_flags = []
@@ -284,7 +360,7 @@ def _fan_tris_and_data(faces, uv_layer, matrix_world, eval_verts=None, face_tris
     total_surf_area = 0.0
 
     if not face_tris:
-        return tris, world_tris, vert_indices, hide_flags, jacobians, total_uv_area, total_surf_area
+        return tris, world_tris, vert_indices, hide_flags, jacobians, total_uv_area, total_surf_area, uv_tris
 
     identity_j = (1.0, 0.0, 0.0, 1.0)
     has_matrix = matrix_world is not None
@@ -294,6 +370,7 @@ def _fan_tris_and_data(faces, uv_layer, matrix_world, eval_verts=None, face_tris
         if not tri_loops:
             continue
 
+        start_idx = len(tris)
         is_hidden = getattr(face, 'hide', False)
         for l0, l1, l2 in tri_loops:
             uv_a, surf_a = _emit_triangle(
@@ -303,7 +380,28 @@ def _fan_tris_and_data(faces, uv_layer, matrix_world, eval_verts=None, face_tris
             total_uv_area += uv_a
             total_surf_area += surf_a
 
-    return tris, world_tris, vert_indices, hide_flags, jacobians, total_uv_area, total_surf_area
+        if len(face.loops) > 3:
+            has_pos = False
+            has_neg = False
+            for t in tris[start_idx:]:
+                det = _tri_signed_area2(t)
+                if det > DEGEN_AREA2_EPS:
+                    has_pos = True
+                elif det < -DEGEN_AREA2_EPS:
+                    has_neg = True
+                if has_pos and has_neg:
+                    break
+            if has_pos and has_neg:
+                fixed = _triangulate_face_uv_2d(face, uv_layer)
+                if fixed is not None:
+                    if uv_tris is None:
+                        uv_tris = list(tris[:start_idx])
+                    uv_tris.extend(fixed)
+                    continue
+        if uv_tris is not None:
+            uv_tris.extend(tris[start_idx:])
+
+    return tris, world_tris, vert_indices, hide_flags, jacobians, total_uv_area, total_surf_area, uv_tris
 
 
 def _island_uv_key(faces, uv_layer):
@@ -374,8 +472,8 @@ def _point_in_polygon(pt, boundary_segs):
 
 def _sat_overlap(island_a, island_b):
     """SAT fallback — handles containment and parallel-edge cases. Optimized with a spatial grid for large islands."""
-    tris_a = island_a.tris
-    tris_b = island_b.tris
+    tris_a = get_uv_tris(island_a)
+    tris_b = get_uv_tris(island_b)
 
     if len(tris_a) < _SAT_SORT_MIN or len(tris_b) < _SAT_SORT_MIN:
         for ta in tris_a:
@@ -938,9 +1036,10 @@ def _is_exact_winding_fold(pos_tris, neg_tris):
 
 def extract_fold_layer_tris(isle):
     """Return one clean layer of triangles from an exact self-folded island."""
+    tris = get_uv_tris(isle)
     pos_tris = []
     neg_tris = []
-    for t in isle.tris:
+    for t in tris:
         det = _tri_signed_area2(t)
         if det > DEGEN_AREA2_EPS:
             pos_tris.append(t)
@@ -952,14 +1051,14 @@ def extract_fold_layer_tris(isle):
 
     seen = set()
     unique_tris = []
-    for t in isle.tris:
+    for t in tris:
         if abs(_tri_signed_area2(t)) <= DEGEN_AREA2_EPS:
             continue
         tk = _tri_rounded_key(t)
         if tk not in seen:
             seen.add(tk)
             unique_tris.append(t)
-    return unique_tris if unique_tris else isle.tris
+    return unique_tris if unique_tris else tris
 
 
 def _has_duplicate_boundary_segs(boundary_segs, prec=5):
@@ -1011,10 +1110,11 @@ def get_clean_boundary_segs(isle, single_layer_tris=None):
 
 def classify_island_self_overlap(isle):
     """Classify one island's self-overlap as ('NONE', None), ('FOLDED', None), or ('PARTIAL', frozenset)."""
+    tris = get_uv_tris(isle)
     pos_tris = []
     neg_tris = []
     non_degen = []
-    for t in isle.tris:
+    for t in tris:
         det = _tri_signed_area2(t)
         if abs(det) <= DEGEN_AREA2_EPS:
             continue
@@ -1044,7 +1144,7 @@ def classify_island_self_overlap(isle):
         if not _find_self_overlapping_tris(unique_tris, stop_on_first=True):
             return ('FOLDED', None)
 
-    overlap_indices = _find_self_overlapping_tris(isle.tris, stop_on_first=False)
+    overlap_indices = _find_self_overlapping_tris(tris, stop_on_first=False)
     if overlap_indices:
         return ('PARTIAL', overlap_indices)
 
@@ -1062,7 +1162,8 @@ def classify_self_overlaps(islands, prev_cache=None):
     hits = misses = 0
 
     for i, isle in enumerate(islands):
-        ck = (isle.uv_key, len(isle.tris), hash(tuple(isle.tris)))
+        uv_t = get_uv_tris(isle)
+        ck = (isle.uv_key, len(uv_t), hash(tuple(uv_t)))
         cached = prev_cache.get(ck) if prev_cache is not None else None
         if cached is not None:
             kind, data = cached
@@ -1088,6 +1189,7 @@ def normalize_island(isle):
     """Translate island so its centroid sits in tile (0,0). Preserves boundary_segs and uv_key."""
     if not isle.tris:
         norm               = Island([], isle.color, isle.object_name)
+        norm.uv_tris       = isle.uv_tris
         norm.boundary_segs = []
         norm.uv_key        = isle.uv_key
         norm.uv_area       = isle.uv_area
@@ -1105,6 +1207,16 @@ def normalize_island(isle):
         for tri in isle.tris
     ]
     norm               = Island(translated_tris, isle.color, isle.object_name)
+    if isle.uv_tris is not None:
+        norm.uv_tris = [
+            tuple((u - du, v - dv) for u, v in tri)
+            for tri in isle.uv_tris
+        ]
+        norm.tri_centers = [
+            ((t[0][0]+t[1][0]+t[2][0]) / 3.0,
+             (t[0][1]+t[1][1]+t[2][1]) / 3.0)
+            for t in norm.uv_tris
+        ]
     norm.boundary_segs = [
         ((p1[0] - du, p1[1] - dv), (p2[0] - du, p2[1] - dv))
         for p1, p2 in isle.boundary_segs

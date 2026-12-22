@@ -183,9 +183,10 @@ def _offset_segs(island, res_x, res_y, pad_px):
     segs     = intersect.get_clean_boundary_segs(island)
     contours = _build_contours(segs)
     result   = []
+    uv_tris  = intersect.get_uv_tris(island)
     for pts in contours:
         if len(pts) >= 3:
-            result.extend(_offset_contour(pts, res_x, res_y, pad_px, island.tris))
+            result.extend(_offset_contour(pts, res_x, res_y, pad_px, uv_tris))
     return result
 
 

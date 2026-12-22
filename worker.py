@@ -72,6 +72,12 @@ def _deserialize_island(d):
         for fs in flat_segs
     ]
     isle               = intersect.Island(tris, d['color'], d['object_name'])
+    flat_uv_tris       = d.get('flat_uv_tris')
+    if flat_uv_tris is not None:
+        isle.uv_tris = [
+            ((ft[0], ft[1]), (ft[2], ft[3]), (ft[4], ft[5]))
+            for ft in flat_uv_tris
+        ]
     isle.boundary_segs = boundary_segs
     isle.uv_key        = d['uv_key']
     isle.geo_key       = d.get('geo_key')

@@ -46,7 +46,7 @@ def serialize_islands(obj_cache, isect_self_cache, isect_cross_cache, tiled):
                     (s[0][0], s[0][1], s[1][0], s[1][1])
                     for s in isle.boundary_segs
                 ]
-                ser_islands.append({
+                entry = {
                     'flat_tris':    flat_tris,
                     'flat_segs':    flat_segs,
                     'color':        isle.color,
@@ -60,7 +60,13 @@ def serialize_islands(obj_cache, isect_self_cache, isect_cross_cache, tiled):
                     'uv_area':      isle.uv_area,
                     'surface_area': isle.surface_area,
                     'aabb':         isle.aabb,
-                })
+                }
+                if getattr(isle, 'uv_tris', None) is not None:
+                    entry['flat_uv_tris'] = [
+                        (t[0][0], t[0][1], t[1][0], t[1][1], t[2][0], t[2][1])
+                        for t in isle.uv_tris
+                    ]
+                ser_islands.append(entry)
 
         utils.log("async", f"ipc: {name} synced={synced is not None} cur_geo={cur_hash[1]} synced_geo={synced[1] if type(synced) is tuple and len(synced)==2 else 'N/A'} clear_stretch={clear_stretch} sending_islands={ser_islands is not None}")
 
